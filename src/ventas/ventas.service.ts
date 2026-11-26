@@ -1725,9 +1725,20 @@ export class VentasService {
 
   async cancel(
     id: string,
-    usuarioId?: string,
+    usuario?: {
+      id?: string;
+      tipo?: string;
+      name?: string;
+      email?: string;
+    },
     motivo?: string,
   ): Promise<Venta> {
+    this.assertAdminCancelacion(usuario);
+    const userId = usuario?.id;
+    if (!userId) {
+      throw new ForbiddenException('Usuario administrador requerido');
+    }
+
     const venta = await this.ventasRepository.findOne({
       where: { id },
       relations: [
@@ -1742,15 +1753,28 @@ export class VentasService {
     if (!venta) {
       throw new NotFoundException(`Venta con ID ${id} no encontrada`);
     }
-
-    if (venta.statusId === 2) {
-      throw new BadRequestException('La venta ya está cancelada');
+    if (venta.statusId !== 1) {
+      throw new BadRequestException('La venta no está activa');
     }
 
-    const userId = usuarioId || 'SYSTEM';
     const motivoCancelacion = motivo || 'Cancelación manual';
 
     return this.dataSource.transaction(async (manager) => {
+      const ventaBloqueada = await manager.findOne(Venta, {
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!ventaBloqueada) {
+        throw new NotFoundException(`Venta con ID ${id} no encontrada`);
+      }
+      if (ventaBloqueada.statusId !== 1) {
+        throw new BadRequestException('La venta no está activa');
+      }
+
+      await this.validarCancelacionVenta(ventaBloqueada, manager);
+
+      const movimientosOriginales = new Set<string>();
+
       for (const detalle of venta.detalles) {
         const lotesUtilizados = detalle.lotesUtilizados?.length
           ? detalle.lotesUtilizados
@@ -1791,27 +1815,96 @@ export class VentasService {
           });
           await manager.save(MovimientoAlmacen, movimiento);
 
-          const originalMov = await manager.findOne(MovimientoAlmacen, {
-            where: {
-              productoId,
-              loteId,
-              tipoMovimiento: TipoMovimiento.VENTA,
-              revertido: false,
-            },
-            order: { fecha: 'DESC' },
-          });
-          if (originalMov) {
-            originalMov.revertido = true;
-            originalMov.revertidoPor = userId;
-            originalMov.fechaReversion = new Date();
-            await manager.save(originalMov);
+          const movimientoOriginalId = (loteUso as any).movimientoId;
+          if (movimientoOriginalId) {
+            movimientosOriginales.add(movimientoOriginalId);
           }
         }
       }
 
-      venta.statusId = 2;
-      return manager.save(Venta, venta);
+      for (const movimientoId of movimientosOriginales) {
+        await manager.update(
+          MovimientoAlmacen,
+          { id: movimientoId, revertido: false },
+          {
+            revertido: true,
+            revertidoPor: userId,
+            fechaReversion: new Date(),
+          },
+        );
+      }
+
+      const usuarioLabel =
+        usuario?.name || usuario?.email || usuario?.id || 'admin';
+      const nota = `[${new Date().toISOString()}] ${usuarioLabel}: venta cancelada - ${motivoCancelacion}`;
+      ventaBloqueada.statusId = 2;
+      ventaBloqueada.observaciones = ventaBloqueada.observaciones
+        ? `${ventaBloqueada.observaciones}\n${nota}`
+        : nota;
+      return manager.save(Venta, ventaBloqueada);
     });
+  }
+
+  private assertAdminCancelacion(usuario?: { tipo?: string }): void {
+    if (!usuario || usuario.tipo !== 'admin') {
+      throw new ForbiddenException(
+        'Solo un administrador puede cancelar ventas',
+      );
+    }
+  }
+
+  private async validarCancelacionVenta(
+    venta: Venta,
+    manager: EntityManager,
+  ): Promise<void> {
+    const [facturaRows, globalRows, cuentaRows, corteRows] = await Promise.all([
+      manager.query(
+        `SELECT "statusId" FROM facturas WHERE ventaid = $1 ORDER BY fecha DESC LIMIT 1`,
+        [venta.id],
+      ),
+      manager.query(
+        `SELECT 1 FROM factura_global_detalle d
+           WHERE d.venta_id = $1 AND d.activo = true
+           LIMIT 1`,
+        [venta.id],
+      ),
+      manager.query(
+        `SELECT 1 FROM cuenta_por_cobrar WHERE venta_id = $1 LIMIT 1`,
+        [venta.id],
+      ),
+      manager.query(
+        `SELECT cc.status FROM corte_caja_venta ccv
+           JOIN corte_caja cc ON cc.id = ccv.corte_caja_id
+           WHERE ccv.venta_id = $1
+           ORDER BY cc.fecha_apertura DESC
+           LIMIT 1`,
+        [venta.id],
+      ),
+    ]);
+
+    if (
+      facturaRows.length > 0 &&
+      Number(facturaRows[0].statusId) !== FacturaStatus.CANCELADA
+    ) {
+      throw new BadRequestException(
+        'La venta tiene una factura asociada; elimina el borrador o cancela la factura antes de cancelar la venta',
+      );
+    }
+    if (globalRows.length > 0) {
+      throw new BadRequestException(
+        'La venta pertenece a una factura global; cancela la factura global primero',
+      );
+    }
+    if (venta.metodoPago === MetodoPago.CREDITO || cuentaRows.length > 0) {
+      throw new BadRequestException(
+        'Las ventas a crédito o con cuenta por cobrar no se pueden cancelar desde este flujo',
+      );
+    }
+    if (corteRows.length > 0 && corteRows[0]?.status === 'CERRADA') {
+      throw new BadRequestException(
+        'La venta pertenece a un corte de caja cerrado',
+      );
+    }
   }
 
   async previewDescuento(

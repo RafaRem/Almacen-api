@@ -53,8 +53,10 @@ const mockManager = {
   create: jest.fn(),
   save: jest.fn(),
   find: jest.fn(),
+  findOne: jest.fn(),
   update: jest.fn(),
   delete: jest.fn(),
+  query: jest.fn(),
 };
 
 const mockDetallesQueryBuilder = {
@@ -937,7 +939,19 @@ describe('VentasService', () => {
       mockDataSource.transaction = jest.fn((cb) => cb(mockManager));
       mockManager.save = jest.fn();
       mockManager.create = jest.fn().mockReturnValue({});
-      mockManager.findOne = jest.fn();
+      mockManager.findOne = jest.fn((entity: unknown) =>
+        entity === Venta
+          ? Promise.resolve({
+              ...baseVenta,
+              detalles: baseVenta.detalles.map((d) => ({
+                ...d,
+                lotesUtilizados: d.lotesUtilizados.map((l) => ({ ...l })),
+              })),
+            })
+          : Promise.resolve(null),
+      );
+      mockManager.query = jest.fn().mockResolvedValue([]);
+      mockManager.update = jest.fn().mockResolvedValue({ affected: 1 });
       mockClientesService.findOne = jest.fn();
       mockInventarioAlmacenService.findByProductoId = jest.fn();
       mockInventarioAlmacenService.agregarStock = jest.fn();
@@ -946,7 +960,11 @@ describe('VentasService', () => {
     });
 
     it('should cancel and revert stock', async () => {
-      const result = await service.cancel('venta-1', 'user-1', 'Test cancel');
+      const result = await service.cancel(
+        'venta-1',
+        { id: 'admin-1', tipo: 'admin' },
+        'Test cancel',
+      );
 
       expect(mockInventarioAlmacenService.agregarStock).toHaveBeenCalledTimes(
         2,
@@ -966,7 +984,9 @@ describe('VentasService', () => {
 
     it('should throw NotFoundException for non-existent venta', async () => {
       mockVentasRepository.findOne = async () => null;
-      await expect(service.cancel('bad-id')).rejects.toThrow(NotFoundException);
+      await expect(
+        service.cancel('bad-id', { id: 'admin-1', tipo: 'admin' }),
+      ).rejects.toThrow(NotFoundException);
     });
 
     it('should throw BadRequestException for already cancelled venta', async () => {
@@ -974,15 +994,87 @@ describe('VentasService', () => {
         ...baseVenta,
         statusId: 2,
       });
-      await expect(service.cancel('venta-1')).rejects.toThrow(
-        BadRequestException,
-      );
+      await expect(
+        service.cancel('venta-1', { id: 'admin-1', tipo: 'admin' }),
+      ).rejects.toThrow(BadRequestException);
     });
 
-    it('should use SYSTEM user when usuarioId not provided', async () => {
-      await service.cancel('venta-1');
-      const movimiento = mockManager.create.mock.calls[0][1];
-      expect(movimiento.userId).toBe('SYSTEM');
+    it('rechaza usuarios que no son admin', async () => {
+      await expect(
+        service.cancel('venta-1', { id: 'user-1', tipo: 'usuario' }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('bloquea venta con factura no cancelada', async () => {
+      mockManager.query
+        .mockResolvedValueOnce([{ statusId: FacturaStatus.TIMBRADA }])
+        .mockResolvedValue([]);
+
+      await expect(
+        service.cancel('venta-1', { id: 'admin-1', tipo: 'admin' }),
+      ).rejects.toThrow('factura asociada');
+    });
+
+    it('bloquea venta con factura global activa', async () => {
+      mockManager.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ '?column?': 1 }])
+        .mockResolvedValue([]);
+
+      await expect(
+        service.cancel('venta-1', { id: 'admin-1', tipo: 'admin' }),
+      ).rejects.toThrow('factura global');
+    });
+
+    it('bloquea venta a crédito o con cuenta por cobrar', async () => {
+      mockManager.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ '?column?': 1 }])
+        .mockResolvedValue([]);
+
+      await expect(
+        service.cancel('venta-1', { id: 'admin-1', tipo: 'admin' }),
+      ).rejects.toThrow('crédito');
+    });
+
+    it('bloquea venta de un corte cerrado', async () => {
+      mockManager.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ status: 'CERRADA' }]);
+
+      await expect(
+        service.cancel('venta-1', { id: 'admin-1', tipo: 'admin' }),
+      ).rejects.toThrow('corte de caja cerrado');
+    });
+
+    it('marca el movimiento exacto usando detalle_venta_lote', async () => {
+      mockVentasRepository.findOne = async () => ({
+        ...baseVenta,
+        detalles: [
+          {
+            ...baseVenta.detalles[0],
+            lotesUtilizados: [
+              {
+                loteId: 'lote-1',
+                cantidad: 3,
+                movimientoId: 'mov-venta-1',
+                lote: { id: 'lote-1' },
+              },
+            ],
+          },
+        ],
+      });
+
+      await service.cancel('venta-1', { id: 'admin-1', tipo: 'admin' });
+
+      expect(mockManager.update).toHaveBeenCalledWith(
+        expect.anything(),
+        { id: 'mov-venta-1', revertido: false },
+        expect.objectContaining({ revertido: true, revertidoPor: 'admin-1' }),
+      );
     });
 
     it('should skip zero-cantidad lotes', async () => {
@@ -999,7 +1091,7 @@ describe('VentasService', () => {
       };
       mockVentasRepository.findOne = async () => ventaWithZeroLotes;
 
-      await service.cancel('venta-1');
+      await service.cancel('venta-1', { id: 'admin-1', tipo: 'admin' });
       expect(mockInventarioAlmacenService.agregarStock).not.toHaveBeenCalled();
     });
 
@@ -1015,7 +1107,7 @@ describe('VentasService', () => {
       };
       mockVentasRepository.findOne = async () => ventaWithoutLotesUtilizados;
 
-      await service.cancel('venta-1');
+      await service.cancel('venta-1', { id: 'admin-1', tipo: 'admin' });
       expect(mockInventarioAlmacenService.agregarStock).toHaveBeenCalledTimes(
         1,
       );

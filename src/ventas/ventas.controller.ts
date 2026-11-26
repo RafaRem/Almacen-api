@@ -15,6 +15,7 @@ import { CreateVentaDto } from './dto/create-venta.dto';
 import { PreviewDescuentoDto } from './dto/preview-descuento.dto';
 import { UpdatePagosVentaDto } from './dto/update-pagos-venta.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { AdminGuard } from '../common/guards/admin.guard';
 
 @Controller('ventas')
 export class VentasController {
@@ -141,8 +142,8 @@ export class VentasController {
   }
 
   @Patch(':id/cancelar')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AdminGuard)
   cancel(@Param('id') id: string, @Request() req) {
-    return this.ventasService.cancel(id, req.user?.id, 'Cancelación manual');
+    return this.ventasService.cancel(id, req.user, 'Cancelación manual');
   }
 }

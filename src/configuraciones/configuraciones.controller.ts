@@ -1,6 +1,8 @@
 import { Controller, Get, Patch, Param, Body, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { AdminGuard } from '../common/guards/admin.guard';
 import { ConfiguracionesService } from './configuraciones.service';
+import { UpdateConfiguracionDto } from './dto/update-configuracion.dto';
 
 @Controller('configuraciones')
 export class ConfiguracionesController {
@@ -19,10 +21,10 @@ export class ConfiguracionesController {
   }
 
   @Patch(':clave')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AdminGuard)
   async updateValor(
     @Param('clave') clave: string,
-    @Body() body: { valor: number },
+    @Body() body: UpdateConfiguracionDto,
   ) {
     const config = await this.configuracionesService.setValor(
       clave,

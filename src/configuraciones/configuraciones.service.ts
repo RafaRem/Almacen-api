@@ -1,7 +1,14 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Configuracion } from './entities/configuracion.entity';
+
+const CONFIGURACIONES_PERMITIDAS: Record<string, { min: number; max: number }> =
+  {
+    iva_global: { min: 0, max: 100 },
+    margen_minimo: { min: 0, max: 1000 },
+    margen_recomendado: { min: 0, max: 1000 },
+  };
 
 @Injectable()
 export class ConfiguracionesService {
@@ -23,12 +30,27 @@ export class ConfiguracionesService {
   }
 
   async setValor(clave: string, valor: number): Promise<Configuracion> {
+    const permitida = CONFIGURACIONES_PERMITIDAS[clave];
+    if (!permitida) {
+      throw new BadRequestException(`Configuración no permitida: ${clave}`);
+    }
+    const numero = Number(valor);
+    if (
+      !Number.isFinite(numero) ||
+      numero < permitida.min ||
+      numero > permitida.max
+    ) {
+      throw new BadRequestException(
+        `Valor inválido para ${clave}; rango permitido ${permitida.min}-${permitida.max}`,
+      );
+    }
+
     let config = await this.getByClave(clave);
 
     if (config) {
-      config.valor = valor;
+      config.valor = numero;
     } else {
-      config = this.configuracionRepository.create({ clave, valor });
+      config = this.configuracionRepository.create({ clave, valor: numero });
     }
 
     return this.configuracionRepository.save(config);

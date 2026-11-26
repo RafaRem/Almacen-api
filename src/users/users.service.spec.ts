@@ -1,4 +1,9 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Test, TestingModule } from '@nestjs/testing';
 import * as bcrypt from 'bcrypt';
@@ -53,6 +58,7 @@ describe('UsersService', () => {
 
     service = module.get(UsersService);
     repository = module.get(getRepositoryToken(User));
+    (repository as any).count = jest.fn().mockResolvedValue(2);
   });
 
   it('creates a user with a hashed password and default permissions', async () => {
@@ -106,6 +112,43 @@ describe('UsersService', () => {
     await expect(service.findOne('missing-id')).rejects.toThrow(
       NotFoundException,
     );
+  });
+
+  it('rechaza que un usuario no admin edite usuarios', async () => {
+    repository.findOne?.mockResolvedValue(user);
+
+    await expect(
+      service.update(
+        user.id,
+        { name: 'Nuevo nombre' },
+        { ...user, tipo: UserTipo.USER },
+      ),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('impide degradar o eliminar al último administrador activo', async () => {
+    repository.findOne?.mockResolvedValue(user);
+    (repository as any).count = jest.fn().mockResolvedValue(1);
+
+    await expect(
+      service.update(user.id, { tipo: UserTipo.USER }, user),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(service.remove(user.id, user)).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it('permite degradar un admin cuando existe otro admin activo', async () => {
+    repository.findOne?.mockResolvedValue(user);
+    repository.save?.mockImplementation((entity: User) =>
+      Promise.resolve(entity),
+    );
+    (repository as any).count = jest.fn().mockResolvedValue(2);
+
+    await expect(
+      service.update(user.id, { tipo: UserTipo.USER }, user),
+    ).resolves.toMatchObject({ tipo: UserTipo.USER });
   });
 
   it('deletes permissions before removing the user', async () => {

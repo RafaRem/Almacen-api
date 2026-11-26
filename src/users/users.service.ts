@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   ConflictException,
@@ -8,7 +10,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
-import { User, UserTipo } from './entities/user.entity';
+import { User, UserStatusId, UserTipo } from './entities/user.entity';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UsersPermissionsService } from './users-permissions.service';
@@ -80,8 +82,35 @@ export class UsersService {
     return this.usersRepository.findOne({ where: { username } });
   }
 
-  async update(id: string, updateUserDto: UpdateUserDto): Promise<User> {
+  async update(
+    id: string,
+    updateUserDto: UpdateUserDto,
+    currentUser?: User,
+  ): Promise<User> {
+    if (currentUser && currentUser.tipo !== UserTipo.ADMIN) {
+      throw new ForbiddenException(
+        'Solo administradores pueden editar usuarios',
+      );
+    }
+
     const user = await this.findOne(id);
+    if (
+      updateUserDto.tipo !== undefined &&
+      currentUser?.tipo !== UserTipo.ADMIN
+    ) {
+      throw new ForbiddenException('Solo administradores pueden cambiar roles');
+    }
+
+    const dejaDeSerAdminActivo =
+      user.tipo === UserTipo.ADMIN &&
+      user.statusId === UserStatusId.ACTIVE &&
+      ((updateUserDto.tipo !== undefined &&
+        updateUserDto.tipo !== UserTipo.ADMIN) ||
+        (updateUserDto.statusId !== undefined &&
+          updateUserDto.statusId !== UserStatusId.ACTIVE));
+    if (dejaDeSerAdminActivo) {
+      await this.ensureAnotherActiveAdmin(user.id);
+    }
 
     if (updateUserDto.password) {
       updateUserDto.password = await bcrypt.hash(updateUserDto.password, 10);
@@ -89,6 +118,20 @@ export class UsersService {
 
     Object.assign(user, updateUserDto);
     return this.usersRepository.save(user);
+  }
+
+  private async ensureAnotherActiveAdmin(excludeUserId: string): Promise<void> {
+    const admins = await this.usersRepository.count({
+      where: {
+        tipo: UserTipo.ADMIN,
+        statusId: UserStatusId.ACTIVE,
+      },
+    });
+    if (admins <= 1) {
+      throw new BadRequestException(
+        `No se puede quitar el último administrador activo (${excludeUserId})`,
+      );
+    }
   }
 
   async createTestUser(createUserDto: CreateUserDto): Promise<User> {
@@ -122,8 +165,17 @@ export class UsersService {
     return savedUser;
   }
 
-  async remove(id: string): Promise<void> {
+  async remove(id: string, currentUser?: User): Promise<void> {
+    if (currentUser && currentUser.tipo !== UserTipo.ADMIN) {
+      throw new ForbiddenException(
+        'Solo administradores pueden eliminar usuarios',
+      );
+    }
+
     const user = await this.findOne(id);
+    if (user.tipo === UserTipo.ADMIN && user.statusId === UserStatusId.ACTIVE) {
+      await this.ensureAnotherActiveAdmin(user.id);
+    }
     await this.usersPermissionsService.deletePermissionsForUser(id);
     await this.usersRepository.remove(user);
   }

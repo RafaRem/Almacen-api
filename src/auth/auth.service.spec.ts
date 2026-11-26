@@ -71,6 +71,16 @@ describe('AuthService', () => {
     expect(result).not.toHaveProperty('password');
   });
 
+  it('rechaza identificadores vacíos sin consultar usuarios', async () => {
+    await expect(service.validateUser('   ', 'password')).resolves.toBeNull();
+    await expect(
+      service.validateUser(undefined as any, 'password'),
+    ).resolves.toBeNull();
+
+    expect(usersService.findByEmail).not.toHaveBeenCalled();
+    expect(usersService.findByUsername).not.toHaveBeenCalled();
+  });
+
   it('returns null for invalid credentials', async () => {
     const password = await bcrypt.hash('correct-password', 10);
     usersService.findByEmail.mockResolvedValue({ ...baseUser, password });

@@ -75,11 +75,15 @@ export class UsersService {
   }
 
   async findByEmail(email: string): Promise<User | null> {
-    return this.usersRepository.findOne({ where: { email } });
+    if (!email?.trim()) return null;
+    return this.usersRepository.findOne({ where: { email: email.trim() } });
   }
 
   async findByUsername(username: string): Promise<User | null> {
-    return this.usersRepository.findOne({ where: { username } });
+    if (!username?.trim()) return null;
+    return this.usersRepository.findOne({
+      where: { username: username.trim() },
+    });
   }
 
   async update(

@@ -15,9 +15,14 @@ export class AuthService {
     emailOrUsername: string,
     password: string,
   ): Promise<Omit<User, 'password'> | null> {
-    const userByEmail = await this.usersService.findByEmail(emailOrUsername);
+    const identificador =
+      typeof emailOrUsername === 'string' ? emailOrUsername.trim() : '';
+    if (!identificador || !password) {
+      return null;
+    }
+    const userByEmail = await this.usersService.findByEmail(identificador);
     const userByUsername =
-      await this.usersService.findByUsername(emailOrUsername);
+      await this.usersService.findByUsername(identificador);
     const user = userByEmail || userByUsername;
 
     if (user && (await bcrypt.compare(password, user.password))) {

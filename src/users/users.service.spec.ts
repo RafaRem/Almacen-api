@@ -151,6 +151,13 @@ describe('UsersService', () => {
     ).resolves.toMatchObject({ tipo: UserTipo.USER });
   });
 
+  it('no consulta por email o username vacíos', async () => {
+    await expect(service.findByEmail('   ')).resolves.toBeNull();
+    await expect(service.findByUsername(undefined as any)).resolves.toBeNull();
+
+    expect(repository.findOne).not.toHaveBeenCalled();
+  });
+
   it('deletes permissions before removing the user', async () => {
     repository.findOne?.mockResolvedValue(user);
 

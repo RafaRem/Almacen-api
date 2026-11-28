@@ -32,6 +32,7 @@ describe('UsersService', () => {
     provisionalPassword: null,
     tipo: UserTipo.ADMIN,
     statusId: UserStatusId.ACTIVE,
+    tokenVersion: 0,
     createdAt: new Date('2026-01-01T00:00:00Z'),
     updatedAt: new Date('2026-01-01T00:00:00Z'),
   };
@@ -167,5 +168,39 @@ describe('UsersService', () => {
       user.id,
     );
     expect(repository.remove).toHaveBeenCalledWith(user);
+  });
+
+  it('incrementa tokenVersion al cambiar contraseña, rol o estado', async () => {
+    const target = {
+      ...user,
+      tipo: UserTipo.ADMIN,
+      statusId: UserStatusId.ACTIVE,
+      tokenVersion: 4,
+    };
+    repository.findOne?.mockResolvedValue(target);
+    repository.save?.mockImplementation((entity: User) =>
+      Promise.resolve(entity),
+    );
+
+    await service.update(
+      user.id,
+      { password: 'new-password' },
+      { ...user, tipo: UserTipo.ADMIN },
+    );
+    expect(target.tokenVersion).toBe(5);
+
+    await service.update(
+      user.id,
+      { tipo: UserTipo.USER },
+      { ...user, tipo: UserTipo.ADMIN },
+    );
+    expect(target.tokenVersion).toBe(6);
+
+    await service.update(
+      user.id,
+      { statusId: UserStatusId.INACTIVE },
+      { ...user, tipo: UserTipo.ADMIN },
+    );
+    expect(target.tokenVersion).toBe(7);
   });
 });

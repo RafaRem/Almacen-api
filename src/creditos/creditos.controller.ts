@@ -13,13 +13,21 @@ import { CreditosService, CreateCreditoDto } from './creditos.service';
 import { Credito } from './entities/credito.entity';
 import { MovimientoCredito } from './entities/movimiento-credito.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequireAnyPermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('creditos')
 export class CreditosController {
   constructor(private readonly creditosService: CreditosService) {}
 
   @Get('cliente/:clienteId')
+  @RequireAnyPermission([
+    UserModule.PUNTO_VENTA,
+    UserModule.COBRANZA,
+    UserModule.CUSTOMERS,
+  ])
   async findByCliente(
     @Param('clienteId') clienteId: string,
   ): Promise<Credito | null> {
@@ -27,6 +35,11 @@ export class CreditosController {
   }
 
   @Get('cliente/:clienteId/disponible')
+  @RequireAnyPermission([
+    UserModule.PUNTO_VENTA,
+    UserModule.COBRANZA,
+    UserModule.CUSTOMERS,
+  ])
   async getDisponible(
     @Param('clienteId') clienteId: string,
   ): Promise<{ disponible: number }> {
@@ -35,6 +48,11 @@ export class CreditosController {
   }
 
   @Get('cliente/:clienteId/movimientos')
+  @RequireAnyPermission([
+    UserModule.PUNTO_VENTA,
+    UserModule.COBRANZA,
+    UserModule.CUSTOMERS,
+  ])
   async getMovimientos(
     @Param('clienteId') clienteId: string,
   ): Promise<MovimientoCredito[]> {
@@ -42,6 +60,7 @@ export class CreditosController {
   }
 
   @Post('cliente/:clienteId')
+  @RequireAnyPermission([UserModule.COBRANZA, UserModule.CUSTOMERS])
   async create(
     @Param('clienteId') clienteId: string,
     @Body() createDto: CreateCreditoDto,
@@ -51,6 +70,7 @@ export class CreditosController {
   }
 
   @Patch('cliente/:clienteId')
+  @RequireAnyPermission([UserModule.COBRANZA, UserModule.CUSTOMERS])
   async update(
     @Param('clienteId') clienteId: string,
     @Body() updateDto: Partial<CreateCreditoDto>,
@@ -60,6 +80,7 @@ export class CreditosController {
   }
 
   @Post('cliente/:clienteId/usar')
+  @RequireAnyPermission([UserModule.PUNTO_VENTA, UserModule.COBRANZA])
   async usarCredito(
     @Param('clienteId') clienteId: string,
     @Body() body: { monto: number },
@@ -73,6 +94,7 @@ export class CreditosController {
   }
 
   @Delete('cliente/:clienteId')
+  @RequireAnyPermission([UserModule.COBRANZA, UserModule.CUSTOMERS])
   async delete(@Param('clienteId') clienteId: string): Promise<void> {
     return this.creditosService.delete(clienteId);
   }

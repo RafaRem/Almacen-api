@@ -14,8 +14,16 @@ import {
 } from './facturacion-cliente.service';
 import { FacturacionCliente } from './entities/facturacion-cliente.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequireAnyPermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@RequireAnyPermission([
+  UserModule.CUSTOMERS,
+  UserModule.BILLING,
+  UserModule.INVOICES,
+])
 @Controller('facturacion-cliente')
 export class FacturacionClienteController {
   constructor(private readonly facturacionService: FacturacionClienteService) {}

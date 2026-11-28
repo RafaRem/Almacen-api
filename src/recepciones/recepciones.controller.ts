@@ -1,7 +1,19 @@
-import { Controller, Get, Param, NotFoundException } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  NotFoundException,
+  UseGuards,
+} from '@nestjs/common';
 import { RecepcionesService } from './recepciones.service';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
 @Controller('recepciones')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@RequirePermission(UserModule.RECEPTION)
 export class RecepcionesController {
   constructor(private readonly recepcionesService: RecepcionesService) {}
 

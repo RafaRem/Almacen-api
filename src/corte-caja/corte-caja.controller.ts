@@ -10,9 +10,13 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CorteCajaService } from './corte-caja.service';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequireAnyPermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
 @Controller('corte-caja')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@RequireAnyPermission([UserModule.PUNTO_VENTA, UserModule.CAJA_REPORTES])
 export class CorteCajaController {
   constructor(private readonly corteCajaService: CorteCajaService) {}
 
@@ -60,13 +64,13 @@ export class CorteCajaController {
   }
 
   @Get(':id/ventas')
-  async getVentasDelCorte(@Param('id') id: string) {
-    return this.corteCajaService.getVentasDelCorte(id);
+  async getVentasDelCorte(@Param('id') id: string, @Request() req: any) {
+    return this.corteCajaService.getVentasDelCorte(id, req.user);
   }
 
   @Get(':id/resumen')
-  async getResumenCorte(@Param('id') id: string) {
-    return this.corteCajaService.getResumenCorte(id);
+  async getResumenCorte(@Param('id') id: string, @Request() req: any) {
+    return this.corteCajaService.getResumenCorte(id, req.user);
   }
 
   @Get('historial')

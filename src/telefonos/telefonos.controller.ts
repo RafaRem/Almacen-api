@@ -11,8 +11,12 @@ import {
 import { TelefonosService, CreateTelefonoDto } from './telefonos.service';
 import { Telefono } from './entities/telefono.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@RequirePermission(UserModule.CUSTOMERS)
 @Controller('telefonos')
 export class TelefonosController {
   constructor(private readonly telefonosService: TelefonosService) {}

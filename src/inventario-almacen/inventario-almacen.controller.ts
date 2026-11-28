@@ -11,23 +11,38 @@ import {
   Req,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import {
+  RequireAnyPermission,
+  RequirePermission,
+} from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 import { InventarioAlmacenService } from './inventario-almacen.service';
 import { AlmacenTipo } from '../common/enums/almacen-tipo.enum';
 import { UpdateInventarioAlmacenDto } from './dto/update-inventario-almacen.dto';
 import { TransferirLoteDto } from './dto/transferir-lote.dto';
 
 @Controller('inventario-almacen')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class InventarioAlmacenController {
   constructor(private readonly inventarioService: InventarioAlmacenService) {}
 
   @Get()
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.WAREHOUSE,
+    UserModule.PUNTO_VENTA,
+  ])
   findAll() {
     return this.inventarioService.findAll();
   }
 
   @Get('almacen/:tipo')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.WAREHOUSE,
+    UserModule.PUNTO_VENTA,
+  ])
   findByAlmacen(@Param('tipo') tipo: string) {
     const tipoMap: Record<string, AlmacenTipo> = {
       BODEGA: AlmacenTipo.RECEPCION,
@@ -46,7 +61,11 @@ export class InventarioAlmacenController {
   }
 
   @Get('stock/almacen/:tipo')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.WAREHOUSE,
+    UserModule.PUNTO_VENTA,
+  ])
   getStockPorAlmacen(
     @Param('tipo') tipo: string,
     @Query('soloConStock') soloConStock?: string,
@@ -69,19 +88,31 @@ export class InventarioAlmacenController {
   }
 
   @Get('producto/:productoId')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.WAREHOUSE,
+    UserModule.PUNTO_VENTA,
+  ])
   findByProducto(@Param('productoId') productoId: string) {
     return this.inventarioService.findByProducto(productoId);
   }
 
   @Get('lote/:loteId')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.WAREHOUSE,
+    UserModule.PUNTO_VENTA,
+  ])
   findByLote(@Param('loteId') loteId: string) {
     return this.inventarioService.findByLote(loteId);
   }
 
   @Get('producto/:productoId/stock')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.WAREHOUSE,
+    UserModule.PUNTO_VENTA,
+  ])
   getStockProducto(
     @Param('productoId') productoId: string,
     @Query('almacen') almacen?: string,
@@ -93,7 +124,7 @@ export class InventarioAlmacenController {
   }
 
   @Post('mover')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.INVENTORY, UserModule.WAREHOUSE])
   moverStock(
     @Body()
     body: {
@@ -138,7 +169,7 @@ export class InventarioAlmacenController {
   }
 
   @Post('mover-batch')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.INVENTORY, UserModule.WAREHOUSE])
   moverStockBatch(
     @Body()
     body: {
@@ -183,13 +214,21 @@ export class InventarioAlmacenController {
   }
 
   @Get('capas/:productoId')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.WAREHOUSE,
+    UserModule.PUNTO_VENTA,
+  ])
   getCapasPorProducto(@Param('productoId') productoId: string) {
     return this.inventarioService.getCapasPorProducto(productoId);
   }
 
   @Get('proximos-a-vencer')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.WAREHOUSE,
+    UserModule.PUNTO_VENTA,
+  ])
   getProximosAVencer(
     @Query('dias') dias?: string,
     @Query('almacenTipo') almacenTipo?: string,
@@ -202,7 +241,7 @@ export class InventarioAlmacenController {
   }
 
   @Post('transferir-lote')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.INVENTORY, UserModule.WAREHOUSE])
   transferirLote(@Body() dto: TransferirLoteDto, @Req() req: any) {
     const userId = req.user?.id || req.user?.sub || 'SYSTEM';
     return this.inventarioService.transferirLote(
@@ -219,7 +258,11 @@ export class InventarioAlmacenController {
   }
 
   @Post('agregar')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.WAREHOUSE,
+    UserModule.RECEPTION,
+  ])
   agregarStock(
     @Body()
     body: {
@@ -241,7 +284,7 @@ export class InventarioAlmacenController {
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.INVENTORY)
   async update(
     @Param('id') id: string,
     @Body() updateDto: UpdateInventarioAlmacenDto,
@@ -256,7 +299,10 @@ export class InventarioAlmacenController {
       );
     }
     if (updateDto.ivaPersonalizado !== undefined) {
-      await this.inventarioService.updateIvaPersonalizado(id, updateDto.ivaPersonalizado);
+      await this.inventarioService.updateIvaPersonalizado(
+        id,
+        updateDto.ivaPersonalizado,
+      );
     }
     if (
       updateDto.precioVenta !== undefined ||

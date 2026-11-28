@@ -18,11 +18,11 @@ import {
 } from './dto/facturacion-global.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
-import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { RequireAnyPermission } from '../common/decorators/require-permission.decorator';
 import { UserModule } from '../common/enums/user-module.enum';
 
 @UseGuards(JwtAuthGuard, PermissionsGuard)
-@RequirePermission(UserModule.INVOICES)
+@RequireAnyPermission([UserModule.INVOICES, UserModule.BILLING])
 @Controller('facturacion-global')
 export class FacturacionGlobalController {
   constructor(
@@ -67,10 +67,7 @@ export class FacturacionGlobalController {
   }
 
   @Get()
-  findAll(
-    @Query('page') page = '1',
-    @Query('limit') limit = '10',
-  ) {
+  findAll(@Query('page') page = '1', @Query('limit') limit = '10') {
     return this.facturacionGlobalService.findAll(
       parseInt(page, 10),
       parseInt(limit, 10),

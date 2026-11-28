@@ -11,17 +11,20 @@ import {
 import { ConfiguracionService } from './configuracion.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
-import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import {
+  RequireAnyPermission,
+  RequirePermission,
+} from '../common/decorators/require-permission.decorator';
 import { UserModule } from '../common/enums/user-module.enum';
 import { FormaPagoNombres } from '../common/enums/forma-pago.enum';
 
 @Controller('configuracion')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
-@RequirePermission(UserModule.SETTINGS)
 export class ConfiguracionController {
   constructor(private readonly configuracionService: ConfiguracionService) {}
 
   @Post('inicializar')
+  @RequirePermission(UserModule.SETTINGS)
   async inicializar(): Promise<{ message: string }> {
     await this.configuracionService.inicializarConfiguraciones();
     return { message: 'Configuraciones inicializadas' };
@@ -43,6 +46,7 @@ export class ConfiguracionController {
   }
 
   @Put('ticket')
+  @RequireAnyPermission([UserModule.TICKETS, UserModule.SETTINGS])
   async updateTicketConfig(
     @Body() body: { valor: { mensaje: string } },
     @Request() req,
@@ -55,11 +59,13 @@ export class ConfiguracionController {
   }
 
   @Get(':clave')
+  @RequirePermission(UserModule.SETTINGS)
   async getConfiguracion(@Param('clave') clave: string) {
     return this.configuracionService.getConfiguracion(clave);
   }
 
   @Put(':clave')
+  @RequirePermission(UserModule.SETTINGS)
   async updateConfiguracion(
     @Param('clave') clave: string,
     @Body() body: { valor: Record<string, any> },

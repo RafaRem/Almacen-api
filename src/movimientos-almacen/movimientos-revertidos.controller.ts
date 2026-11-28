@@ -11,11 +11,15 @@ import {
   DefaultValuePipe,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequireAnyPermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 import { MovimientosRevertidosService } from './movimientos-revertidos.service';
 import { TipoReversion } from './entities/movimiento-revertido.entity';
 
 @Controller('movimientos-revertidos')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@RequireAnyPermission([UserModule.MOVEMENTS, UserModule.WAREHOUSE])
 export class MovimientosRevertidosController {
   constructor(
     private readonly revertidosService: MovimientosRevertidosService,

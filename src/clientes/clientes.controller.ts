@@ -17,19 +17,34 @@ import {
   UpdateClienteFullDto,
 } from './dto/cliente-full.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import {
+  RequireAnyPermission,
+  RequirePermission,
+} from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
 @Controller('clientes')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class ClientesController {
   constructor(private readonly clientesService: ClientesService) {}
 
   @Post()
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.CUSTOMERS)
   create(@Body() createClienteDto: CreateClienteDto) {
     return this.clientesService.create(createClienteDto);
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.CUSTOMERS,
+    UserModule.PUNTO_VENTA,
+    UserModule.BILLING,
+    UserModule.INVOICES,
+    UserModule.DOCUMENTS,
+    UserModule.COBRANZA,
+    UserModule.REPORTS,
+  ])
   findAll(
     @Query('statusId') statusId?: string,
     @Query('nombre') nombre?: string,
@@ -38,19 +53,27 @@ export class ClientesController {
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.CUSTOMERS,
+    UserModule.PUNTO_VENTA,
+    UserModule.BILLING,
+    UserModule.INVOICES,
+    UserModule.DOCUMENTS,
+    UserModule.COBRANZA,
+    UserModule.REPORTS,
+  ])
   findOne(@Param('id') id: string) {
     return this.clientesService.findOne(id);
   }
 
   @Post('full')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.CUSTOMERS)
   createFull(@Body() dto: CreateClienteFullDto, @Request() req: any) {
     return this.clientesService.createFull(dto, req.user?.id);
   }
 
   @Patch(':id/full')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.CUSTOMERS)
   updateFull(
     @Param('id') id: string,
     @Body() dto: UpdateClienteFullDto,
@@ -60,13 +83,13 @@ export class ClientesController {
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.CUSTOMERS)
   update(@Param('id') id: string, @Body() updateClienteDto: UpdateClienteDto) {
     return this.clientesService.update(id, updateClienteDto);
   }
 
   @Delete(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.CUSTOMERS)
   remove(@Param('id') id: string) {
     return this.clientesService.remove(id);
   }

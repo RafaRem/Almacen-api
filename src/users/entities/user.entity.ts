@@ -51,6 +51,9 @@ export class User {
   })
   statusId: UserStatusId;
 
+  @Column({ type: 'int', name: 'tokenVersion', default: 0 })
+  tokenVersion: number;
+
   @CreateDateColumn()
   createdAt: Date;
 

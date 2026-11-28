@@ -1,10 +1,26 @@
-import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, EntityManager } from 'typeorm';
 import { CorteCaja, CorteCajaStatus } from './entities/corte-caja.entity';
 import { CorteCajaVenta } from './entities/corte-caja-venta.entity';
 import { Venta } from '../ventas/entities/venta.entity';
-import { ResumenCorteCajaDto, VentaDelCorteDto, ImpuestosDesgloseDto } from './dto/corte-caja.dto';
+import {
+  CancelacionCorteDto,
+  ResumenCorteCajaDto,
+  VentaDelCorteDto,
+  ImpuestosDesgloseDto,
+} from './dto/corte-caja.dto';
+
+type CorteUsuario = {
+  id?: string;
+  tipo?: string;
+};
 
 @Injectable()
 export class CorteCajaService {
@@ -33,7 +49,9 @@ export class CorteCajaService {
   async aperturarCaja(usuarioId: string): Promise<CorteCaja> {
     const existente = await this.getCorteActivo(usuarioId);
     if (existente) {
-      throw new BadRequestException('Ya existe un corte de caja abierto para este usuario');
+      throw new BadRequestException(
+        'Ya existe un corte de caja abierto para este usuario',
+      );
     }
 
     const corte = this.corteCajaRepository.create({
@@ -68,10 +86,22 @@ export class CorteCajaService {
     return this.corteCajaRepository.save(corte);
   }
 
-  async getVentasDelCorte(corteId: string): Promise<VentaDelCorteDto[]> {
+  async getVentasDelCorte(
+    corteId: string,
+    usuario?: CorteUsuario,
+  ): Promise<VentaDelCorteDto[]> {
+    if (usuario) {
+      await this.assertPuedeVerCorte(corteId, usuario);
+    }
+
     const ventas = await this.ventaRepository
       .createQueryBuilder('v')
-      .leftJoin('corte_caja_venta', 'ccv', 'ccv.venta_id = v.id AND ccv.corte_caja_id = :corteId', { corteId })
+      .leftJoin(
+        'corte_caja_venta',
+        'ccv',
+        'ccv.venta_id = v.id AND ccv.corte_caja_id = :corteId',
+        { corteId },
+      )
       .leftJoin('clientes', 'cl', 'cl.id = v.clienteid')
       .select([
         'v.id as id',
@@ -79,56 +109,158 @@ export class CorteCajaService {
         'v.total as total',
         'v.metodopago as metodopago',
         'v.createdat as createdat',
-        "COALESCE(CONCAT(cl.nombre, ' ', cl.\"apellidoPaterno\", ' ', cl.\"apellidoMaterno\"), 'Cliente General') as \"clienteNombre\"",
+        'v.updatedat as updatedat',
+        'v.statusid as statusid',
+        'v.observaciones as observaciones',
+        "COALESCE(NULLIF(TRIM(CONCAT(cl.nombre, ' ', cl.\"apellidoPaterno\", ' ', cl.\"apellidoMaterno\")), ''), 'Cliente General') as \"clienteNombre\"",
       ])
       .where('ccv.id IS NOT NULL')
       .orderBy('v.createdat', 'DESC')
       .getRawMany();
 
-    return ventas.map((v) => ({
-      id: v.id,
-      folio: v.folio,
-      total: Number(v.total),
-      metodopago: v.metodopago,
-      createdat: v.createdat,
-      clienteNombre: v.clienteNombre,
-    }));
+    return ventas.map((v) => {
+      const statusId = Number(v.statusid);
+      return {
+        id: v.id,
+        folio: Number(v.folio),
+        total: Number(v.total),
+        metodopago: v.metodopago,
+        createdat: v.createdat,
+        clienteNombre: v.clienteNombre,
+        statusId,
+        cancelada: statusId === 2,
+        cancelacion: this.parseCancelacion(
+          v.observaciones,
+          v.updatedat,
+          statusId,
+        ),
+      };
+    });
   }
 
-  async getResumenCorte(corteId: string): Promise<ResumenCorteCajaDto> {
+  async getResumenCorte(
+    corteId: string,
+    usuario?: CorteUsuario,
+  ): Promise<ResumenCorteCajaDto> {
+    if (usuario) {
+      await this.assertPuedeVerCorte(corteId, usuario);
+    }
+
     const ventas = await this.getVentasDelCorte(corteId);
+    const ventasActivas = ventas.filter((venta) => venta.statusId === 1);
+    const ventasCanceladas = ventas.filter((venta) => venta.statusId === 2);
 
-    const desgloseMetodosPago: Record<string, { total: number; cantidad: number }> = {};
+    const desgloseMetodosPago: Record<
+      string,
+      { total: number; cantidad: number }
+    > = {};
 
-    for (const venta of ventas) {
-      if (!desgloseMetodosPago[venta.metodopago]) {
-        desgloseMetodosPago[venta.metodopago] = { total: 0, cantidad: 0 };
+    for (const venta of ventasActivas) {
+      const metodo = venta.metodopago || 'OTRO';
+      if (!desgloseMetodosPago[metodo]) {
+        desgloseMetodosPago[metodo] = { total: 0, cantidad: 0 };
       }
-      desgloseMetodosPago[venta.metodopago].total += venta.total;
-      desgloseMetodosPago[venta.metodopago].cantidad += 1;
+      desgloseMetodosPago[metodo].total += venta.total;
+      desgloseMetodosPago[metodo].cantidad += 1;
     }
 
     const impuestos = await this.getImpuestosDelCorte(corteId);
+    const totalVentas = this.round2(
+      ventasActivas.reduce((sum, venta) => sum + venta.total, 0),
+    );
+    const totalCanceladas = this.round2(
+      ventasCanceladas.reduce((sum, venta) => sum + venta.total, 0),
+    );
 
     return {
-      totalVentas: ventas.reduce((sum, v) => sum + v.total, 0),
-      cantidadVentas: ventas.length,
-      desgloseMetodosPago: Object.entries(desgloseMetodosPago).map(([metodoPago, data]) => ({
-        metodoPago,
-        total: data.total,
-        cantidad: data.cantidad,
-      })),
+      totalVentas,
+      cantidadVentas: ventasActivas.length,
+      totalCanceladas,
+      cantidadCanceladas: ventasCanceladas.length,
+      ticketPromedio:
+        ventasActivas.length > 0
+          ? this.round2(totalVentas / ventasActivas.length)
+          : 0,
+      desgloseMetodosPago: Object.entries(desgloseMetodosPago).map(
+        ([metodoPago, data]) => ({
+          metodoPago,
+          total: this.round2(data.total),
+          cantidad: data.cantidad,
+        }),
+      ),
       impuestos,
     };
   }
 
-  private async getImpuestosDelCorte(corteId: string): Promise<ImpuestosDesgloseDto> {
+  private async assertPuedeVerCorte(
+    corteId: string,
+    usuario: CorteUsuario,
+  ): Promise<void> {
+    const corte = await this.corteCajaRepository.findOne({
+      where: { id: corteId },
+    });
+
+    if (!corte) {
+      throw new NotFoundException('Corte de caja no encontrado');
+    }
+
+    if (usuario.tipo === 'admin') {
+      return;
+    }
+
+    if (!usuario.id || corte.usuarioId !== usuario.id) {
+      throw new ForbiddenException('No tienes acceso a este corte de caja');
+    }
+  }
+
+  private parseCancelacion(
+    observaciones: string | null,
+    updatedAt: Date | string | null,
+    statusId: number,
+  ): CancelacionCorteDto | null {
+    if (statusId !== 2) return null;
+
+    const lineas = String(observaciones || '')
+      .split(/\r?\n/)
+      .map((linea) => linea.trim())
+      .filter(Boolean);
+
+    for (let i = lineas.length - 1; i >= 0; i -= 1) {
+      const match = lineas[i].match(
+        /^\[(.+?)\]\s+(.+?):\s+venta cancelada\s+-\s+(.+)$/i,
+      );
+      if (match) {
+        return {
+          fecha: match[1].trim(),
+          motivo: match[3].trim(),
+          detalle: match[2].trim(),
+        };
+      }
+    }
+
+    const fecha = updatedAt ? new Date(updatedAt) : null;
+    return {
+      fecha:
+        fecha && !Number.isNaN(fecha.getTime()) ? fecha.toISOString() : null,
+      motivo: null,
+      detalle: null,
+    };
+  }
+
+  private round2(value: number): number {
+    return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+  }
+
+  private async getImpuestosDelCorte(
+    corteId: string,
+  ): Promise<ImpuestosDesgloseDto> {
     const result = await this.dataSource.query(
       `
       SELECT
         COALESCE(ia.iva_cfdi, 0) as iva_tasa,
         SUM(dv.subtotal) as base_imponible
       FROM detalle_venta dv
+      JOIN ventas v ON v.id = dv.ventaid
       JOIN lotes l ON l.id = dv.loteid
       JOIN (
         SELECT DISTINCT ON ("loteId") id, "loteId", iva_cfdi
@@ -136,7 +268,7 @@ export class CorteCajaService {
         ORDER BY "loteId", id
       ) ia ON ia."loteId" = l.id
       JOIN corte_caja_venta ccv ON ccv.venta_id = dv.ventaid
-      WHERE ccv.corte_caja_id = $1
+      WHERE ccv.corte_caja_id = $1 AND v.statusid = 1
       GROUP BY ia.iva_cfdi
       `,
       [corteId],
@@ -154,7 +286,7 @@ export class CorteCajaService {
         ivaCeroVentasGravadas += base;
       } else if (tasa === 16) {
         ivaDieciseisVentasGravadas += base;
-        ivaDieciseisCobrado += base * tasa / 100;
+        ivaDieciseisCobrado += (base * tasa) / 100;
       }
     }
 
@@ -189,7 +321,9 @@ export class CorteCajaService {
     });
 
     if (!corte) {
-      this.logger.warn(`No hay corte de caja activo para usuario ${usuarioId}, venta ${ventaId} no vinculada`);
+      this.logger.warn(
+        `No hay corte de caja activo para usuario ${usuarioId}, venta ${ventaId} no vinculada`,
+      );
       return;
     }
 

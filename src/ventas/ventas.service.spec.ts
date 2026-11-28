@@ -18,6 +18,9 @@ import { ClientesService } from '../clientes/clientes.service';
 import { CuentasCobrarService } from '../cuentas-cobrar/cuentas-cobrar.service';
 import { CorteCajaService } from '../corte-caja/corte-caja.service';
 import { CreditosService } from '../creditos/creditos.service';
+import { AuthService } from '../auth/auth.service';
+import { UserStatusId, UserTipo } from '../users/entities/user.entity';
+import { CancelAuthorizationThrottleService } from './services/cancel-authorization-throttle.service';
 import { MetodoPago } from '../common/enums/metodo-pago.enum';
 import { DescuentoTipo } from '../common/enums/descuento-tipo.enum';
 import {
@@ -146,6 +149,16 @@ const mockCreditosService = {
   usarCredito: jest.fn(),
 };
 
+const mockAuthService = {
+  validateUser: jest.fn(),
+};
+
+const mockCancelAuthThrottle = {
+  assertAllowed: jest.fn(),
+  recordFailure: jest.fn(),
+  clearFailures: jest.fn(),
+};
+
 const mockInventarioAlmacenQueryBuilder = {
   select: jest.fn().mockReturnThis(),
   where: jest.fn().mockReturnThis(),
@@ -211,6 +224,11 @@ describe('VentasService', () => {
         { provide: LotesService, useValue: mockLotesService },
         { provide: CuentasCobrarService, useValue: mockCuentasCobrarService },
         { provide: CreditosService, useValue: mockCreditosService },
+        { provide: AuthService, useValue: mockAuthService },
+        {
+          provide: CancelAuthorizationThrottleService,
+          useValue: mockCancelAuthThrottle,
+        },
         {
           provide: CorteCajaService,
           useValue: {
@@ -225,6 +243,9 @@ describe('VentasService', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    mockCancelAuthThrottle.assertAllowed.mockResolvedValue(undefined);
+    mockCancelAuthThrottle.recordFailure.mockResolvedValue(undefined);
+    mockCancelAuthThrottle.clearFailures.mockResolvedValue(undefined);
     mockPresentacionesService.findDefault.mockResolvedValue({
       id: 'presentacion-pieza',
       factorUnidades: 1,
@@ -592,6 +613,21 @@ describe('VentasService', () => {
       expect(params).toEqual(['user-1']);
     });
 
+    it('fuerza el usuario autenticado para vendedores', async () => {
+      mockFindAllQuery();
+      await service.findAll(
+        0,
+        20,
+        { usuarioId: 'otro-usuario' },
+        { id: 'user-1', tipo: 'usuario' },
+      );
+      const [, params] = mockDataSource.query.mock.calls[0] as [
+        string,
+        unknown[],
+      ];
+      expect(params).toEqual(['user-1']);
+    });
+
     it('should use default pagination when not specified', async () => {
       mockFindAllQuery();
       await service.findAll();
@@ -764,6 +800,24 @@ describe('VentasService', () => {
     });
   });
 
+  describe('findResumen()', () => {
+    it('fuerza el usuario autenticado para vendedores', async () => {
+      mockDataSource.query.mockResolvedValue([]);
+
+      await service.findResumen(
+        { usuarioId: 'otro-usuario' },
+        { id: 'user-1', tipo: 'usuario' },
+      );
+
+      const [sql, params] = mockDataSource.query.mock.calls[0] as [
+        string,
+        unknown[],
+      ];
+      expect(sql).toContain('v.usuarioid = $1');
+      expect(params).toEqual(['user-1']);
+    });
+  });
+
   describe('findOne()', () => {
     const mockVenta = {
       id: 'venta-1',
@@ -774,6 +828,7 @@ describe('VentasService', () => {
       total: 106,
       cliente: { id: 'c-1', nombre: 'Test' },
       usuario: { id: 'u-1', name: 'Admin' },
+      usuarioId: 'user-1',
     };
 
     const mockDetalles = [
@@ -839,6 +894,16 @@ describe('VentasService', () => {
       await service.findOne('venta-1');
       expect(mockDescuentosVentaDetalleRepository.find).not.toHaveBeenCalled();
     });
+
+    it('permite al dueño y bloquea a otro vendedor', async () => {
+      await expect(
+        service.findOne('venta-1', { id: 'user-1', tipo: 'usuario' }),
+      ).resolves.toBeDefined();
+
+      await expect(
+        service.findOne('venta-1', { id: 'user-2', tipo: 'usuario' }),
+      ).rejects.toThrow(NotFoundException);
+    });
   });
 
   describe('findByFolio()', () => {
@@ -861,6 +926,18 @@ describe('VentasService', () => {
         where: { folio: 42 },
         relations: ['cliente', 'usuario', 'detalles', 'pagos'],
       });
+    });
+
+    it('oculta una venta de otro vendedor', async () => {
+      mockVentasRepository.findOne.mockResolvedValue({
+        id: 'v-1',
+        folio: 42,
+        usuarioId: 'user-1',
+      });
+
+      await expect(
+        service.findByFolio(42, { id: 'user-2', tipo: 'usuario' }),
+      ).resolves.toBeNull();
     });
   });
 
@@ -904,6 +981,18 @@ describe('VentasService', () => {
       mockQueryBuilder.getOne.mockResolvedValue(null);
       const result = await service.findByFolioAndUserId(999, 'user-x');
       expect(result).toBeNull();
+    });
+
+    it('no permite consultar el folio de otro vendedor', async () => {
+      const result = await service.findByFolioAndUserId(
+        42,
+        'user-2',
+        undefined,
+        undefined,
+        { id: 'user-1', tipo: 'usuario' },
+      );
+      expect(result).toBeNull();
+      expect(mockQueryBuilder.getOne).not.toHaveBeenCalled();
     });
   });
 
@@ -1111,6 +1200,200 @@ describe('VentasService', () => {
       expect(mockInventarioAlmacenService.agregarStock).toHaveBeenCalledTimes(
         1,
       );
+    });
+
+    describe('cancelarConAutorizacion()', () => {
+      const ventaPropia = {
+        ...baseVenta,
+        usuarioId: 'seller-1',
+      };
+
+      const prepararVenta = () => {
+        const clonarVenta = () => ({
+          ...ventaPropia,
+          detalles: ventaPropia.detalles.map((d) => ({
+            ...d,
+            lotesUtilizados: d.lotesUtilizados.map((l) => ({ ...l })),
+          })),
+        });
+        mockVentasRepository.findOne = jest
+          .fn()
+          .mockImplementation(() => Promise.resolve(clonarVenta()));
+        mockManager.findOne = jest.fn((entity: unknown) =>
+          entity === Venta ? Promise.resolve(clonarVenta()) : null,
+        );
+        mockManager.query = jest.fn().mockResolvedValue([]);
+        mockManager.save = jest.fn();
+        mockManager.create = jest.fn().mockReturnValue({});
+      };
+
+      const adminActivo = {
+        id: 'admin-1',
+        name: 'Admin',
+        email: 'admin@test.com',
+        tipo: UserTipo.ADMIN,
+        statusId: UserStatusId.ACTIVE,
+      };
+
+      it('cancela una venta propia con autorización admin y audita a ambos', async () => {
+        prepararVenta();
+        mockAuthService.validateUser.mockResolvedValue(adminActivo);
+
+        await service.cancelarConAutorizacion(
+          'venta-1',
+          {
+            adminEmailOrUsername: 'admin@test.com',
+            adminPassword: 'secret',
+            motivo: 'Error de captura',
+          },
+          { id: 'seller-1', tipo: UserTipo.USER, name: 'Vendedor' },
+          '127.0.0.1',
+        );
+
+        expect(mockAuthService.validateUser).toHaveBeenCalledWith(
+          'admin@test.com',
+          'secret',
+        );
+        expect(mockCancelAuthThrottle.clearFailures).toHaveBeenCalledWith(
+          'seller-1',
+        );
+        expect(mockInventarioAlmacenService.agregarStock).toHaveBeenCalledTimes(
+          2,
+        );
+        expect(mockManager.update).not.toHaveBeenCalledWith(
+          expect.anything(),
+          expect.anything(),
+          expect.objectContaining({ revertidoPor: 'seller-1' }),
+        );
+
+        const [, ventaGuardada] = mockManager.save.mock.calls.find(
+          ([entidad]) => entidad === Venta,
+        );
+        expect(ventaGuardada.statusId).toBe(2);
+        expect(ventaGuardada.observaciones).toContain('Solicitó Vendedor');
+        expect(ventaGuardada.observaciones).toContain('autorizó Admin');
+      });
+
+      it('rechaza credenciales admin inválidas y registra el fallo', async () => {
+        prepararVenta();
+        mockAuthService.validateUser.mockResolvedValue(null);
+
+        await expect(
+          service.cancelarConAutorizacion(
+            'venta-1',
+            {
+              adminEmailOrUsername: 'admin@test.com',
+              adminPassword: 'mala',
+              motivo: 'Error de captura',
+            },
+            { id: 'seller-1', tipo: UserTipo.USER, name: 'Vendedor' },
+            '127.0.0.1',
+          ),
+        ).rejects.toThrow(ForbiddenException);
+
+        expect(mockCancelAuthThrottle.recordFailure).toHaveBeenCalledWith(
+          'seller-1',
+          '127.0.0.1',
+        );
+        expect(mockManager.save).not.toHaveBeenCalled();
+      });
+
+      it('rechaza un administrador inactivo', async () => {
+        prepararVenta();
+        mockAuthService.validateUser.mockResolvedValue({
+          ...adminActivo,
+          statusId: UserStatusId.INACTIVE,
+        });
+
+        await expect(
+          service.cancelarConAutorizacion(
+            'venta-1',
+            {
+              adminEmailOrUsername: 'admin@test.com',
+              adminPassword: 'secret',
+              motivo: 'Error de captura',
+            },
+            { id: 'seller-1', tipo: UserTipo.USER, name: 'Vendedor' },
+          ),
+        ).rejects.toThrow('No se pudo autorizar');
+
+        expect(mockCancelAuthThrottle.recordFailure).toHaveBeenCalled();
+      });
+
+      it('rechaza credenciales de un usuario que no es admin', async () => {
+        prepararVenta();
+        mockAuthService.validateUser.mockResolvedValue({
+          ...adminActivo,
+          tipo: UserTipo.USER,
+        });
+
+        await expect(
+          service.cancelarConAutorizacion(
+            'venta-1',
+            {
+              adminEmailOrUsername: 'vendedor@test.com',
+              adminPassword: 'secret',
+              motivo: 'Error de captura',
+            },
+            { id: 'seller-1', tipo: UserTipo.USER, name: 'Vendedor' },
+          ),
+        ).rejects.toThrow('No se pudo autorizar');
+      });
+
+      it('rechaza cancelar una venta ajena', async () => {
+        prepararVenta();
+
+        await expect(
+          service.cancelarConAutorizacion(
+            'venta-1',
+            {
+              adminEmailOrUsername: 'admin@test.com',
+              adminPassword: 'secret',
+              motivo: 'Error de captura',
+            },
+            { id: 'seller-2', tipo: UserTipo.USER, name: 'Otro' },
+          ),
+        ).rejects.toThrow('Solo puedes cancelar ventas propias');
+
+        expect(mockAuthService.validateUser).not.toHaveBeenCalled();
+      });
+
+      it('rechaza que un admin use el flujo de autorización', async () => {
+        await expect(
+          service.cancelarConAutorizacion(
+            'venta-1',
+            {
+              adminEmailOrUsername: 'admin@test.com',
+              adminPassword: 'secret',
+              motivo: 'Error de captura',
+            },
+            { id: 'admin-1', tipo: UserTipo.ADMIN, name: 'Admin' },
+          ),
+        ).rejects.toThrow('cancelación administrativa directa');
+
+        expect(mockCancelAuthThrottle.assertAllowed).not.toHaveBeenCalled();
+      });
+
+      it('bloquea cuando el rate limit está excedido sin validar credenciales', async () => {
+        prepararVenta();
+        mockCancelAuthThrottle.assertAllowed.mockRejectedValue(
+          new ForbiddenException('Demasiados intentos'),
+        );
+
+        await expect(
+          service.cancelarConAutorizacion(
+            'venta-1',
+            {
+              adminEmailOrUsername: 'admin@test.com',
+              adminPassword: 'secret',
+              motivo: 'Error de captura',
+            },
+            { id: 'seller-1', tipo: UserTipo.USER, name: 'Vendedor' },
+          ),
+        ).rejects.toThrow('Demasiados intentos');
+
+        expect(mockAuthService.validateUser).not.toHaveBeenCalled();
+      });
     });
   });
 

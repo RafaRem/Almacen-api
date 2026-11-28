@@ -21,6 +21,8 @@ import { CreditosModule } from '../creditos/creditos.module';
 import { CuentaPorCobrar } from '../cuentas-cobrar/entities/cuenta-cobrar.entity';
 import { CorteCajaModule } from '../corte-caja/corte-caja.module';
 import { PreciosLoteModule } from '../precios-lote/precios-lote.module';
+import { AuthModule } from '../auth/auth.module';
+import { CancelAuthorizationThrottleService } from './services/cancel-authorization-throttle.service';
 
 @Module({
   imports: [
@@ -45,9 +47,10 @@ import { PreciosLoteModule } from '../precios-lote/precios-lote.module';
     CreditosModule,
     CorteCajaModule,
     PreciosLoteModule,
+    AuthModule,
   ],
   controllers: [VentasController],
-  providers: [VentasService],
+  providers: [VentasService, CancelAuthorizationThrottleService],
   exports: [VentasService],
 })
 export class VentasModule {}

@@ -1,9 +1,12 @@
 import { Controller, Get, Put, Body, UseGuards } from '@nestjs/common';
 import { EmpresaService } from './empresa.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
 @Controller('empresa')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class EmpresaController {
   constructor(private readonly empresaService: EmpresaService) {}
 
@@ -13,6 +16,7 @@ export class EmpresaController {
   }
 
   @Put()
+  @RequirePermission(UserModule.SETTINGS)
   async updateDatosEmpresa(
     @Body()
     data: Partial<{

@@ -21,10 +21,12 @@ export interface VentasPorClienteFilters {
   clienteNombre?: string;
   fechaFrom?: string;
   fechaTo?: string;
+  usuarioId?: string;
 }
 
 export interface VentasMensualesFilters {
   year?: number;
+  usuarioId?: string;
 }
 
 export interface KardexInventarioFilters {
@@ -32,6 +34,7 @@ export interface KardexInventarioFilters {
   folioVenta?: string;
   fechaFrom?: string;
   fechaTo?: string;
+  usuarioId?: string;
 }
 
 export interface ResumenClientesFilters {
@@ -41,6 +44,7 @@ export interface ResumenClientesFilters {
   categoriaClienteId?: string;
   rfc?: string;
   diasInactividad?: number;
+  usuarioId?: string;
 }
 
 @Injectable()
@@ -89,11 +93,18 @@ export class ReportesService {
         'detalle.productoId AS producto_id',
       ])
       .where('venta.statusId = :statusId', { statusId: 1 });
+    if (filters?.usuarioId) {
+      queryBuilder.andWhere('venta.usuarioId = :usuarioId', {
+        usuarioId: filters.usuarioId,
+      });
+    }
     if (filters?.clienteNombre) {
       const term = `%${filters.clienteNombre}%`;
-      const esMostrador = ['mostrador', 'venta mostrador', 'cliente general'].includes(
-        filters.clienteNombre.toLowerCase(),
-      );
+      const esMostrador = [
+        'mostrador',
+        'venta mostrador',
+        'cliente general',
+      ].includes(filters.clienteNombre.toLowerCase());
       if (esMostrador) {
         queryBuilder.andWhere('cliente.id IS NULL');
       } else {
@@ -165,9 +176,17 @@ export class ReportesService {
       ])
       .where('venta.statusId = :statusId', { statusId: 1 })
       .andWhere('EXTRACT(YEAR FROM venta.createdAt) = :year', { year })
-      .groupBy('cliente.id, cliente.nombre, cliente.apellidoPaterno, cliente.apellidoMaterno, EXTRACT(MONTH FROM venta.createdAt)')
+      .groupBy(
+        'cliente.id, cliente.nombre, cliente.apellidoPaterno, cliente.apellidoMaterno, EXTRACT(MONTH FROM venta.createdAt)',
+      )
       .orderBy('cliente_nombre', 'ASC')
       .addOrderBy('mes', 'ASC');
+
+    if (filters?.usuarioId) {
+      qb.andWhere('venta.usuarioId = :usuarioId', {
+        usuarioId: filters.usuarioId,
+      });
+    }
 
     return qb.getRawMany();
   }
@@ -199,9 +218,19 @@ export class ReportesService {
         'cliente.id, cliente.nombre, cliente.apellidoPaterno, cliente.apellidoMaterno, cliente.rfc, categoria.nombre',
       );
 
+    if (filters.usuarioId) {
+      qb.andWhere('venta.usuarioId = :usuarioId', {
+        usuarioId: filters.usuarioId,
+      });
+    }
+
     if (filters.clienteNombre) {
       const term = filters.clienteNombre.toLowerCase();
-      const esMostrador = ['mostrador', 'venta mostrador', 'cliente general'].includes(term);
+      const esMostrador = [
+        'mostrador',
+        'venta mostrador',
+        'cliente general',
+      ].includes(term);
       qb.andWhere(
         `(LOWER(CONCAT(cliente.nombre, ' ', COALESCE(cliente.apellidoPaterno, ''), ' ', COALESCE(cliente.apellidoMaterno, ''))) LIKE :nombre OR (:esMostrador = true AND venta.clienteId IS NULL))`,
         {
@@ -241,7 +270,7 @@ export class ReportesService {
       const ultimasCompras: any[] = [];
 
       if (clientIds.length > 0) {
-        const comprasConId = await this.ventasRepository
+        const comprasConIdQuery = this.ventasRepository
           .createQueryBuilder('venta')
           .select([
             'venta.clienteId AS cliente_id',
@@ -249,17 +278,27 @@ export class ReportesService {
           ])
           .where('venta.clienteId IN (:...clientIds)', { clientIds })
           .andWhere('venta.statusId = :statusActivo', { statusActivo: 1 })
-          .groupBy('venta.clienteId')
-          .getRawMany();
+          .groupBy('venta.clienteId');
+        if (filters.usuarioId) {
+          comprasConIdQuery.andWhere('venta.usuarioId = :usuarioId', {
+            usuarioId: filters.usuarioId,
+          });
+        }
+        const comprasConId = await comprasConIdQuery.getRawMany();
         ultimasCompras.push(...comprasConId);
       }
 
-      const compraMostrador = await this.ventasRepository
+      const compraMostradorQuery = this.ventasRepository
         .createQueryBuilder('venta')
         .select(['MAX(venta.createdAt) AS ultima_compra'])
         .where('venta.clienteId IS NULL')
-        .andWhere('venta.statusId = :statusActivo', { statusActivo: 1 })
-        .getRawOne();
+        .andWhere('venta.statusId = :statusActivo', { statusActivo: 1 });
+      if (filters.usuarioId) {
+        compraMostradorQuery.andWhere('venta.usuarioId = :usuarioId', {
+          usuarioId: filters.usuarioId,
+        });
+      }
+      const compraMostrador = await compraMostradorQuery.getRawOne();
 
       if (compraMostrador?.ultima_compra) {
         ultimasCompras.push({
@@ -355,6 +394,11 @@ export class ReportesService {
       ])
       .where('venta.statusId = :statusId', { statusId: 1 })
       .groupBy('producto.id, producto.nombre');
+    if (filters?.usuarioId) {
+      queryBuilder.andWhere('venta.usuarioId = :usuarioId', {
+        usuarioId: filters.usuarioId,
+      });
+    }
     if (filters?.productoNombre) {
       queryBuilder.andWhere(
         'LOWER(producto.nombre) LIKE LOWER(:productoNombre)',
@@ -423,6 +467,7 @@ export class ReportesService {
     productoId: string,
     fechaFrom?: string,
     fechaTo?: string,
+    usuarioId?: string,
   ): Promise<any> {
     const producto = await this.productosRepository
       .createQueryBuilder('producto')
@@ -462,6 +507,9 @@ export class ReportesService {
       .leftJoinAndSelect('detalle.producto', 'producto')
       .where('detalle.productoId = :productoId', { productoId })
       .andWhere('venta.statusId = :statusId', { statusId: 1 });
+    if (usuarioId) {
+      detallesQuery.andWhere('venta.usuarioId = :usuarioId', { usuarioId });
+    }
     if (fechaFrom) {
       detallesQuery.andWhere('DATE(venta.createdAt) >= :fechaFrom', {
         fechaFrom,
@@ -478,10 +526,7 @@ export class ReportesService {
 
     const vendidosPeriodo = detalles.reduce(
       (sum, d) =>
-        sum +
-        Number(
-          d.cantidadBase != null ? d.cantidadBase : d.cantidad || 0,
-        ),
+        sum + Number(d.cantidadBase != null ? d.cantidadBase : d.cantidad || 0),
       0,
     );
     const stockInicial = stockTotal + vendidosPeriodo;

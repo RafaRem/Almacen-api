@@ -18,25 +18,33 @@ import {
 import { UpdateOrdenCompraDto } from './dto/update-orden-compra.dto';
 import { ReabastecerDto } from './dto/reabastecer.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequireAnyPermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
 @Controller('ordenes-compra')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class OrdenesCompraController {
   constructor(private readonly ordenesCompraService: OrdenesCompraService) {}
 
   @Post()
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.PURCHASE_ORDERS, UserModule.RECEPTION])
   create(@Body() createDto: CreateOrdenCompraDto) {
     return this.ordenesCompraService.create(createDto);
   }
 
   @Post('reabastecer')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.PURCHASE_ORDERS, UserModule.INVENTORY])
   reabastecer(@Body() dto: ReabastecerDto) {
     return this.ordenesCompraService.reabastecer(dto);
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.PURCHASE_ORDERS,
+    UserModule.RECEPTION,
+    UserModule.INVENTORY,
+  ])
   findAll(
     @Query('status') status?: string,
     @Query('proveedorId') proveedorId?: string,
@@ -52,31 +60,43 @@ export class OrdenesCompraController {
   }
 
   @Get('borradores')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.PURCHASE_ORDERS,
+    UserModule.RECEPTION,
+    UserModule.INVENTORY,
+  ])
   findBorradores() {
     return this.ordenesCompraService.findBorradores();
   }
 
   @Get('vinculables')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.PURCHASE_ORDERS,
+    UserModule.RECEPTION,
+    UserModule.INVENTORY,
+  ])
   findVinculables() {
     return this.ordenesCompraService.findVinculables();
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.PURCHASE_ORDERS,
+    UserModule.RECEPTION,
+    UserModule.INVENTORY,
+  ])
   findOne(@Param('id') id: string) {
     return this.ordenesCompraService.findOne(id);
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.PURCHASE_ORDERS, UserModule.RECEPTION])
   update(@Param('id') id: string, @Body() updateDto: UpdateOrdenCompraDto) {
     return this.ordenesCompraService.update(id, updateDto);
   }
 
   @Post(':id/detalles')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.PURCHASE_ORDERS, UserModule.RECEPTION])
   addDetalle(
     @Param('id') id: string,
     @Body()
@@ -90,7 +110,7 @@ export class OrdenesCompraController {
   }
 
   @Delete(':id/detalles/:detalleId')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.PURCHASE_ORDERS, UserModule.RECEPTION])
   removeDetalle(
     @Param('id') id: string,
     @Param('detalleId') detalleId: string,
@@ -99,7 +119,7 @@ export class OrdenesCompraController {
   }
 
   @Post(':id/recibir')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.PURCHASE_ORDERS, UserModule.RECEPTION])
   recibir(
     @Param('id') id: string,
     @Body() recibirDto: RecibirOrdenCompraDto,
@@ -113,19 +133,19 @@ export class OrdenesCompraController {
   }
 
   @Post(':id/cerrar-parcial')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.PURCHASE_ORDERS, UserModule.RECEPTION])
   cerrarParcial(@Param('id') id: string) {
     return this.ordenesCompraService.cerrarParcial(id);
   }
 
   @Patch(':id/status')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.PURCHASE_ORDERS, UserModule.RECEPTION])
   cambiarStatus(@Param('id') id: string, @Body() body: { status: string }) {
     return this.ordenesCompraService.cambiarStatus(id, body.status);
   }
 
   @Delete(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.PURCHASE_ORDERS, UserModule.RECEPTION])
   remove(@Param('id') id: string) {
     return this.ordenesCompraService.remove(id);
   }

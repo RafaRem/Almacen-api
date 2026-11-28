@@ -14,30 +14,46 @@ import {
   UpdateCategoriaClienteDto,
 } from './dto/create-categoria-cliente.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import {
+  RequireAnyPermission,
+  RequirePermission,
+} from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
 @Controller('categorias-cliente')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class CategoriasClienteController {
   constructor(private readonly categoriasService: CategoriasClienteService) {}
 
   @Post()
+  @RequirePermission(UserModule.CATEGORIES)
   create(@Body() createDto: CreateCategoriaClienteDto) {
     return this.categoriasService.create(createDto);
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.CATEGORIES,
+    UserModule.CUSTOMERS,
+    UserModule.DISCOUNTS,
+  ])
   findAll() {
     return this.categoriasService.findAll();
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.CATEGORIES,
+    UserModule.CUSTOMERS,
+    UserModule.DISCOUNTS,
+  ])
   findOne(@Param('id') id: string) {
     return this.categoriasService.findOne(id);
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.CATEGORIES)
   update(
     @Param('id') id: string,
     @Body() updateDto: UpdateCategoriaClienteDto,
@@ -46,7 +62,7 @@ export class CategoriasClienteController {
   }
 
   @Delete(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.CATEGORIES)
   remove(@Param('id') id: string) {
     return this.categoriasService.remove(id);
   }

@@ -41,11 +41,17 @@ describe('ReportesService', () => {
         ReportesService,
         { provide: getRepositoryToken(Producto), useValue: mockRepository },
         { provide: getRepositoryToken(Lote), useValue: mockRepository },
-        { provide: getRepositoryToken(DocumentoCliente), useValue: mockRepository },
+        {
+          provide: getRepositoryToken(DocumentoCliente),
+          useValue: mockRepository,
+        },
         { provide: getRepositoryToken(Venta), useValue: mockRepository },
         { provide: getRepositoryToken(DetalleVenta), useValue: mockRepository },
         { provide: getRepositoryToken(Cliente), useValue: mockRepository },
-        { provide: getRepositoryToken(InventarioAlmacen), useValue: mockRepository },
+        {
+          provide: getRepositoryToken(InventarioAlmacen),
+          useValue: mockRepository,
+        },
       ],
     }).compile();
 
@@ -84,6 +90,20 @@ describe('ReportesService', () => {
 
       expect(result[0].cliente_nombre).toBe('Juan Perez');
     });
+
+    it('filtra por usuario cuando se recibe usuarioId', async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([]);
+
+      await service.getVentasMensuales({
+        year: 2026,
+        usuarioId: 'user-1',
+      });
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'venta.usuarioId = :usuarioId',
+        { usuarioId: 'user-1' },
+      );
+    });
   });
 
   describe('getVentasPorCliente()', () => {
@@ -95,7 +115,8 @@ describe('ReportesService', () => {
       });
 
       const call = mockQueryBuilder.andWhere.mock.calls.find(
-        (c: any[]) => typeof c[0] === 'string' && c[0].includes('cliente.id IS NULL'),
+        (c: any[]) =>
+          typeof c[0] === 'string' && c[0].includes('cliente.id IS NULL'),
       );
       expect(call).toBeDefined();
     });
@@ -108,15 +129,29 @@ describe('ReportesService', () => {
       });
 
       const nullCall = mockQueryBuilder.andWhere.mock.calls.find(
-        (c: any[]) => typeof c[0] === 'string' && c[0].includes('cliente.id IS NULL'),
+        (c: any[]) =>
+          typeof c[0] === 'string' && c[0].includes('cliente.id IS NULL'),
       );
       expect(nullCall).toBeUndefined();
+    });
+
+    it('filtra las ventas por usuario', async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([]);
+
+      await service.getVentasPorCliente({ usuarioId: 'user-1' });
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'venta.usuarioId = :usuarioId',
+        { usuarioId: 'user-1' },
+      );
     });
   });
 
   describe('getResumenClientes()', () => {
     const findClienteCall = (params: any) =>
-      mockQueryBuilder.andWhere.mock.calls.find((c: any[]) => c[1]?.esMostrador !== undefined)?.[1];
+      mockQueryBuilder.andWhere.mock.calls.find(
+        (c: any[]) => c[1]?.esMostrador !== undefined,
+      )?.[1];
 
     it('acepta "VENTA MOSTRADOR" como término de mostrador (case-insensitive)', async () => {
       mockQueryBuilder.getRawMany.mockResolvedValue([]);
@@ -127,7 +162,10 @@ describe('ReportesService', () => {
         clienteNombre: 'VENTA MOSTRADOR',
       });
 
-      expect(findClienteCall(mockQueryBuilder.andWhere.mock.calls)).toEqual({ nombre: '%venta mostrador%', esMostrador: true });
+      expect(findClienteCall(mockQueryBuilder.andWhere.mock.calls)).toEqual({
+        nombre: '%venta mostrador%',
+        esMostrador: true,
+      });
     });
 
     it('acepta "mostrador" y "cliente general" como mostrador', async () => {
@@ -139,7 +177,10 @@ describe('ReportesService', () => {
         clienteNombre: 'cliente general',
       });
 
-      expect(findClienteCall(mockQueryBuilder.andWhere.mock.calls)).toEqual({ nombre: '%cliente general%', esMostrador: true });
+      expect(findClienteCall(mockQueryBuilder.andWhere.mock.calls)).toEqual({
+        nombre: '%cliente general%',
+        esMostrador: true,
+      });
     });
 
     it('no marca esMostrador para un cliente real', async () => {
@@ -151,7 +192,25 @@ describe('ReportesService', () => {
         clienteNombre: 'Juan',
       });
 
-      expect(findClienteCall(mockQueryBuilder.andWhere.mock.calls)).toEqual({ nombre: '%juan%', esMostrador: false });
+      expect(findClienteCall(mockQueryBuilder.andWhere.mock.calls)).toEqual({
+        nombre: '%juan%',
+        esMostrador: false,
+      });
+    });
+
+    it('filtra el resumen por usuario', async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([]);
+
+      await service.getResumenClientes({
+        fechaFrom: '2026-01-01',
+        fechaTo: '2026-12-31',
+        usuarioId: 'user-1',
+      });
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'venta.usuarioId = :usuarioId',
+        { usuarioId: 'user-1' },
+      );
     });
 
     it('asigna Cliente General y RFC genérico a filas sin cliente', async () => {
@@ -173,7 +232,9 @@ describe('ReportesService', () => {
         fechaTo: '2026-12-31',
       });
 
-      const mostradorRow = result.data.find((r: any) => r.clienteId === '00000000-0000-0000-0000-000000000000');
+      const mostradorRow = result.data.find(
+        (r: any) => r.clienteId === '00000000-0000-0000-0000-000000000000',
+      );
       expect(mostradorRow).toBeDefined();
       expect(mostradorRow.clienteNombre).toBe('Cliente General');
       expect(mostradorRow.rfc).toBe('XAXX010101000');
@@ -248,8 +309,18 @@ describe('ReportesService', () => {
       mockQueryBuilder.getOne.mockResolvedValue(productoMock);
       mockQueryBuilder.getMany
         .mockResolvedValueOnce([
-          { cantidadActual: 5, precioVenta: 100, precioUnitarioLote: 80, lote: { numeroLote: 'L-1' } },
-          { cantidadActual: 3, precioVenta: 110, precioUnitarioLote: 85, lote: { numeroLote: 'L-2' } },
+          {
+            cantidadActual: 5,
+            precioVenta: 100,
+            precioUnitarioLote: 80,
+            lote: { numeroLote: 'L-1' },
+          },
+          {
+            cantidadActual: 3,
+            precioVenta: 110,
+            precioUnitarioLote: 85,
+            lote: { numeroLote: 'L-2' },
+          },
         ])
         .mockResolvedValueOnce([]);
 
@@ -280,9 +351,7 @@ describe('ReportesService', () => {
             cantidad_ventas: '4',
           },
         ])
-        .mockResolvedValueOnce([
-          { producto_id: 'p1', stock_actual: '287' },
-        ]);
+        .mockResolvedValueOnce([{ producto_id: 'p1', stock_actual: '287' }]);
 
       const result = await service.getKardexInventario({
         fechaFrom: '2026-07-01',
@@ -327,6 +396,17 @@ describe('ReportesService', () => {
       });
 
       expect(result).toEqual([]);
+    });
+
+    it('filtra el kardex por usuario', async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([]);
+
+      await service.getKardexInventario({ usuarioId: 'user-1' });
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'venta.usuarioId = :usuarioId',
+        { usuarioId: 'user-1' },
+      );
     });
   });
 });

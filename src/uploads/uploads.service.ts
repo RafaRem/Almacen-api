@@ -36,8 +36,13 @@ export class UploadsService {
       throw new BadRequestException('No se proporcionó archivo');
     }
 
-    const allowedMimeTypes = ['application/pdf', 'image/jpeg', 'image/png'];
-    if (!allowedMimeTypes.includes(file.mimetype)) {
+    const mimeExtensions: Record<string, string> = {
+      'application/pdf': '.pdf',
+      'image/jpeg': '.jpg',
+      'image/png': '.png',
+    };
+    const extension = mimeExtensions[file.mimetype];
+    if (!extension) {
       throw new BadRequestException(
         'Tipo de archivo no permitido. Solo PDF, JPG, PNG',
       );
@@ -70,8 +75,7 @@ export class UploadsService {
       fs.mkdirSync(uploadsDir, { recursive: true });
     }
 
-    const ext = path.extname(file.originalname);
-    const fileName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
+    const fileName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${extension}`;
     const filePath = path.join(uploadsDir, fileName);
 
     fs.writeFileSync(filePath, file.buffer);

@@ -1,4 +1,11 @@
-import { Controller, Get, Query, Param, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Query,
+  Param,
+  Request,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ReportesService,
   VentasPorClienteFilters,
@@ -7,37 +14,47 @@ import {
   ResumenClientesFilters,
 } from './reportes.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
 @Controller('reportes')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@RequirePermission(UserModule.REPORTS)
 export class ReportesController {
   constructor(private readonly reportesService: ReportesService) {}
 
+  private getUsuarioId(req: any): string | undefined {
+    return req?.user?.tipo === 'admin' ? undefined : req?.user?.id;
+  }
+
   @Get('ventas-por-cliente')
-  @UseGuards(JwtAuthGuard)
   getVentasPorCliente(
     @Query('clienteNombre') clienteNombre: string,
     @Query('fechaFrom') fechaFrom: string,
     @Query('fechaTo') fechaTo: string,
+    @Request() req: any,
   ) {
     return this.reportesService.getVentasPorCliente({
       clienteNombre,
       fechaFrom,
       fechaTo,
+      usuarioId: this.getUsuarioId(req),
     });
   }
 
   @Get('ventas-mensuales')
-  @UseGuards(JwtAuthGuard)
   getVentasMensuales(
-    @Query('year') year?: string,
+    @Query('year') year: string | undefined,
+    @Request() req: any,
   ) {
     return this.reportesService.getVentasMensuales({
       year: year ? parseInt(year, 10) : undefined,
+      usuarioId: this.getUsuarioId(req),
     });
   }
 
   @Get('resumen-clientes')
-  @UseGuards(JwtAuthGuard)
   getResumenClientes(
     @Query('fechaFrom') fechaFrom: string,
     @Query('fechaTo') fechaTo: string,
@@ -45,6 +62,7 @@ export class ReportesController {
     @Query('categoriaClienteId') categoriaClienteId: string,
     @Query('rfc') rfc: string,
     @Query('diasInactividad') diasInactividad: string,
+    @Request() req: any,
   ) {
     return this.reportesService.getResumenClientes({
       fechaFrom,
@@ -53,41 +71,43 @@ export class ReportesController {
       categoriaClienteId,
       rfc,
       diasInactividad: diasInactividad ? parseInt(diasInactividad, 10) : 90,
+      usuarioId: this.getUsuarioId(req),
     } as ResumenClientesFilters);
   }
 
   @Get('kardex-inventario')
-  @UseGuards(JwtAuthGuard)
   getKardexInventario(
     @Query('productoNombre') productoNombre: string,
     @Query('folioVenta') folioVenta: string,
     @Query('fechaFrom') fechaFrom: string,
     @Query('fechaTo') fechaTo: string,
+    @Request() req: any,
   ) {
     return this.reportesService.getKardexInventario({
       productoNombre,
       folioVenta,
       fechaFrom,
       fechaTo,
+      usuarioId: this.getUsuarioId(req),
     });
   }
 
   @Get('kardex-inventario/detalle/:productoId')
-  @UseGuards(JwtAuthGuard)
   getKardexDetalleProducto(
     @Param('productoId') productoId: string,
     @Query('fechaFrom') fechaFrom: string,
     @Query('fechaTo') fechaTo: string,
+    @Request() req: any,
   ) {
     return this.reportesService.getKardexDetalleProducto(
       productoId,
       fechaFrom,
       fechaTo,
+      this.getUsuarioId(req),
     );
   }
 
   @Get('proximos-caducar')
-  @UseGuards(JwtAuthGuard)
   getProductosProximosCaducar(@Query('meses') meses: string) {
     return this.reportesService.getProductosProximosCaducar(
       meses ? parseInt(meses, 10) : 6,
@@ -95,7 +115,7 @@ export class ReportesController {
   }
 
   @Get('alertas-vigencia')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.DOCUMENTS)
   getAlertasVigencia(@Query('dias') dias: string) {
     return this.reportesService.getAlertasVigencia(
       dias ? parseInt(dias, 10) : 60,
@@ -103,13 +123,11 @@ export class ReportesController {
   }
 
   @Get('stock-minimo')
-  @UseGuards(JwtAuthGuard)
   getStockMinimo() {
     return this.reportesService.getStockMinimo();
   }
 
   @Get('caducados')
-  @UseGuards(JwtAuthGuard)
   getProductosCaducados() {
     return this.reportesService.getProductosCaducados();
   }

@@ -12,9 +12,18 @@ import { DetalleLoteService } from './detalle-lote.service';
 import { CreateDetalleLoteDto } from './dto/create-detalle-lote.dto';
 import { UpdateDetalleLoteDto } from './dto/update-detalle-lote.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequireAnyPermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
 @Controller('detalle-lote')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@RequireAnyPermission([
+  UserModule.BATCHES,
+  UserModule.INVENTORY,
+  UserModule.RECEPTION,
+  UserModule.PURCHASE_ORDERS,
+])
 export class DetalleLoteController {
   constructor(private readonly detalleLoteService: DetalleLoteService) {}
 

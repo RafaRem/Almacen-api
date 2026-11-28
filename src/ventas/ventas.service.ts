@@ -13,6 +13,7 @@ import { PagoVenta } from './entities/pago-venta.entity';
 import { DescuentoVentaDetalle } from '../descuentos/entities/descuento-venta-detalle.entity';
 import { DetalleVentaLote } from './entities/detalle-venta-lote.entity';
 import { CreateVentaDto } from './dto/create-venta.dto';
+import { CancelarVentaAutorizadaDto } from './dto/cancelar-venta-autorizada.dto';
 import { resolverFactorLinea, validarFactorLotes } from './utils/venta-factor';
 import { UpdatePagosVentaDto } from './dto/update-pagos-venta.dto';
 import { Factura, FacturaStatus } from '../facturas/entities/factura.entity';
@@ -40,11 +41,28 @@ import {
 import { TipoMovimiento, OrigenOperacion } from '../common/constants';
 import { parseDate } from '../common/utils/date-utils';
 import { CorteCajaService } from '../corte-caja/corte-caja.service';
+import { AuthService } from '../auth/auth.service';
+import { UserStatusId, UserTipo } from '../users/entities/user.entity';
+import { CancelAuthorizationThrottleService } from './services/cancel-authorization-throttle.service';
 import {
   DescuentoInfoEntry,
   PreviewDescuentoResult,
   PreviewProductoDescuento,
 } from '../descuentos/types/descuento.types';
+
+type CancelacionActor = {
+  id?: string;
+  tipo?: string;
+  name?: string;
+  email?: string;
+};
+
+type CancelacionOptions = {
+  solicitante: CancelacionActor;
+  autorizador: CancelacionActor;
+  motivo: string;
+  validarPropietario: boolean;
+};
 
 @Injectable()
 export class VentasService {
@@ -72,6 +90,8 @@ export class VentasService {
     private cuentasCobrarService: CuentasCobrarService,
     private creditosService: CreditosService,
     private corteCajaService: CorteCajaService,
+    private authService: AuthService,
+    private cancelAuthThrottle: CancelAuthorizationThrottleService,
     private dataSource: DataSource,
   ) {
     this.logger = new Logger(VentasService.name);
@@ -780,7 +800,15 @@ export class VentasService {
       folio?: string;
       facturaStatusId?: string;
     },
+    usuario?: CancelacionActor,
   ): Promise<{ data: Venta[]; total: number }> {
+    if (usuario && usuario.tipo !== 'admin') {
+      if (!usuario.id) {
+        throw new ForbiddenException('Usuario no autenticado');
+      }
+      filters = { ...(filters || {}), usuarioId: usuario.id };
+    }
+
     const filtrarPorFactura =
       filters?.facturaStatusId !== undefined &&
       filters?.facturaStatusId !== null &&
@@ -969,19 +997,29 @@ export class VentasService {
     return { data, total };
   }
 
-  async findResumen(filters?: {
-    fechaFrom?: string;
-    fechaTo?: string;
-    clienteId?: string;
-    statusId?: string;
-    usuarioId?: string;
-    metodoPago?: string;
-  }): Promise<{
+  async findResumen(
+    filters?: {
+      fechaFrom?: string;
+      fechaTo?: string;
+      clienteId?: string;
+      statusId?: string;
+      usuarioId?: string;
+      metodoPago?: string;
+    },
+    usuario?: CancelacionActor,
+  ): Promise<{
     montoTotal: number;
     utilidadTotal: number;
     count: number;
     totalPendiente: number;
   }> {
+    if (usuario && usuario.tipo !== 'admin') {
+      if (!usuario.id) {
+        throw new ForbiddenException('Usuario no autenticado');
+      }
+      filters = { ...(filters || {}), usuarioId: usuario.id };
+    }
+
     let sql = `
       SELECT v.id, v.total, c.monto_pendiente, c.id_status as cuenta_status
       FROM ventas v
@@ -1121,6 +1159,7 @@ export class VentasService {
 
   async findOne(
     id: string,
+    usuario?: CancelacionActor,
   ): Promise<
     Venta & { detalles: DetalleVenta[]; pagos: any[]; descuentos: any[] }
   > {
@@ -1132,6 +1171,7 @@ export class VentasService {
     if (!venta) {
       throw new NotFoundException(`Venta with ID ${id} not found`);
     }
+    this.assertPuedeVerVenta(venta, usuario);
 
     const detalles = await this.detallesRepository.find({
       where: { ventaId: id },
@@ -1527,8 +1567,8 @@ export class VentasService {
       .formaPago;
   }
 
-  async getTicketData(id: string): Promise<any> {
-    const venta = await this.findOne(id);
+  async getTicketData(id: string, usuario?: CancelacionActor): Promise<any> {
+    const venta = await this.findOne(id, usuario);
     const ivaGlobal = await this.configuracionesService.getIvaGlobal();
     const managerLotes = this.ventasRepository.manager;
     const detalleIds = venta.detalles.map((detalle) => detalle.id);
@@ -1690,11 +1730,25 @@ export class VentasService {
     };
   }
 
-  async findByFolio(folio: number): Promise<Venta | null> {
-    return this.ventasRepository.findOne({
+  async findByFolio(
+    folio: number,
+    usuario?: CancelacionActor,
+  ): Promise<Venta | null> {
+    const venta = await this.ventasRepository.findOne({
       where: { folio },
       relations: ['cliente', 'usuario', 'detalles', 'pagos'],
     });
+
+    if (
+      venta &&
+      usuario &&
+      usuario.tipo !== 'admin' &&
+      venta.usuarioId !== usuario.id
+    ) {
+      return null;
+    }
+
+    return venta;
   }
 
   async findByFolioAndUserId(
@@ -1702,7 +1756,16 @@ export class VentasService {
     userId: string,
     fechaFrom?: string,
     fechaTo?: string,
+    usuario?: CancelacionActor,
   ): Promise<Venta | null> {
+    if (
+      usuario &&
+      usuario.tipo !== 'admin' &&
+      (!usuario.id || userId !== usuario.id)
+    ) {
+      return null;
+    }
+
     const query = this.ventasRepository
       .createQueryBuilder('venta')
       .leftJoinAndSelect('venta.cliente', 'cliente')
@@ -1725,18 +1788,91 @@ export class VentasService {
 
   async cancel(
     id: string,
-    usuario?: {
-      id?: string;
-      tipo?: string;
-      name?: string;
-      email?: string;
-    },
+    usuario?: CancelacionActor,
     motivo?: string,
   ): Promise<Venta> {
     this.assertAdminCancelacion(usuario);
-    const userId = usuario?.id;
-    if (!userId) {
+    if (!usuario?.id) {
       throw new ForbiddenException('Usuario administrador requerido');
+    }
+
+    return this.cancelarVenta(id, {
+      solicitante: usuario,
+      autorizador: usuario,
+      motivo: motivo?.trim() || 'Cancelación manual',
+      validarPropietario: false,
+    });
+  }
+
+  async cancelarConAutorizacion(
+    id: string,
+    dto: CancelarVentaAutorizadaDto,
+    solicitante?: CancelacionActor,
+    ip?: string,
+  ): Promise<Venta> {
+    if (!solicitante?.id) {
+      throw new ForbiddenException('Usuario no autenticado');
+    }
+    if (solicitante.tipo === UserTipo.ADMIN) {
+      throw new BadRequestException(
+        'Usa la cancelación administrativa directa',
+      );
+    }
+    if (
+      solicitante.tipo !== UserTipo.USER &&
+      solicitante.tipo !== UserTipo.CAJA
+    ) {
+      throw new ForbiddenException('Tu rol no puede cancelar ventas');
+    }
+
+    const ipNormalizada = ip?.trim() || undefined;
+    await this.cancelAuthThrottle.assertAllowed(solicitante.id, ipNormalizada);
+
+    const venta = await this.ventasRepository.findOne({ where: { id } });
+    if (!venta) {
+      throw new NotFoundException(`Venta con ID ${id} no encontrada`);
+    }
+    if (venta.usuarioId !== solicitante.id) {
+      throw new ForbiddenException('Solo puedes cancelar ventas propias');
+    }
+    if (venta.statusId !== 1) {
+      throw new BadRequestException('La venta no está activa');
+    }
+
+    const admin = await this.authService.validateUser(
+      dto.adminEmailOrUsername,
+      dto.adminPassword,
+    );
+
+    if (
+      !admin ||
+      admin.tipo !== UserTipo.ADMIN ||
+      admin.statusId !== UserStatusId.ACTIVE
+    ) {
+      await this.cancelAuthThrottle.recordFailure(
+        solicitante.id,
+        ipNormalizada,
+      );
+      throw new ForbiddenException('No se pudo autorizar la cancelación');
+    }
+
+    await this.cancelAuthThrottle.clearFailures(solicitante.id);
+
+    return this.cancelarVenta(id, {
+      solicitante,
+      autorizador: admin,
+      motivo: dto.motivo.trim(),
+      validarPropietario: true,
+    });
+  }
+
+  private async cancelarVenta(
+    id: string,
+    opciones: CancelacionOptions,
+  ): Promise<Venta> {
+    const autorizadorId = opciones.autorizador.id;
+    if (!autorizadorId) {
+      throw new ForbiddenException('Administrador autorizador requerido');
     }
 
     const venta = await this.ventasRepository.findOne({
@@ -1753,11 +1889,18 @@ export class VentasService {
     if (!venta) {
       throw new NotFoundException(`Venta con ID ${id} no encontrada`);
     }
+    if (
+      opciones.validarPropietario &&
+      venta.usuarioId !== opciones.solicitante.id
+    ) {
+      throw new ForbiddenException('Solo puedes cancelar ventas propias');
+    }
     if (venta.statusId !== 1) {
       throw new BadRequestException('La venta no está activa');
     }
 
-    const motivoCancelacion = motivo || 'Cancelación manual';
+    const motivoCancelacion = opciones.motivo?.trim() || 'Cancelación manual';
+    const auditoria = this.describirAuditoriaCancelacion(opciones);
 
     return this.dataSource.transaction(async (manager) => {
       const ventaBloqueada = await manager.findOne(Venta, {
@@ -1769,6 +1912,12 @@ export class VentasService {
       }
       if (ventaBloqueada.statusId !== 1) {
         throw new BadRequestException('La venta no está activa');
+      }
+      if (
+        opciones.validarPropietario &&
+        ventaBloqueada.usuarioId !== opciones.solicitante.id
+      ) {
+        throw new ForbiddenException('Solo puedes cancelar ventas propias');
       }
 
       await this.validarCancelacionVenta(ventaBloqueada, manager);
@@ -1807,8 +1956,8 @@ export class VentasService {
             almacenOrigen: AlmacenTipo.CLIENTE,
             almacenDestino: AlmacenTipo.VENTAS,
             cantidad,
-            userId,
-            observaciones: `Cancelación venta folio ${venta.folio}: ${motivoCancelacion}`,
+            userId: autorizadorId,
+            observaciones: `Cancelación venta folio ${venta.folio}: ${motivoCancelacion}. ${auditoria}`,
             tipoMovimiento: TipoMovimiento.ENTRADA_REVERSION,
             origenOperacion: OrigenOperacion.POS,
             revertido: false,
@@ -1828,15 +1977,13 @@ export class VentasService {
           { id: movimientoId, revertido: false },
           {
             revertido: true,
-            revertidoPor: userId,
+            revertidoPor: autorizadorId,
             fechaReversion: new Date(),
           },
         );
       }
 
-      const usuarioLabel =
-        usuario?.name || usuario?.email || usuario?.id || 'admin';
-      const nota = `[${new Date().toISOString()}] ${usuarioLabel}: venta cancelada - ${motivoCancelacion}`;
+      const nota = `[${new Date().toISOString()}] ${auditoria}: venta cancelada - ${motivoCancelacion}`;
       ventaBloqueada.statusId = 2;
       ventaBloqueada.observaciones = ventaBloqueada.observaciones
         ? `${ventaBloqueada.observaciones}\n${nota}`
@@ -1845,7 +1992,30 @@ export class VentasService {
     });
   }
 
-  private assertAdminCancelacion(usuario?: { tipo?: string }): void {
+  private describirAuditoriaCancelacion(opciones: CancelacionOptions): string {
+    const solicitante = this.etiquetaUsuario(opciones.solicitante);
+    const autorizador = this.etiquetaUsuario(opciones.autorizador);
+
+    if (opciones.solicitante.id === opciones.autorizador.id) {
+      return `Canceló ${autorizador}`;
+    }
+
+    return `Solicitó ${solicitante}; autorizó ${autorizador}`;
+  }
+
+  private etiquetaUsuario(usuario: CancelacionActor): string {
+    const nombre = usuario.name || usuario.email || 'usuario';
+    return usuario.id ? `${nombre} (${usuario.id})` : nombre;
+  }
+
+  private assertPuedeVerVenta(venta: Venta, usuario?: CancelacionActor): void {
+    if (!usuario || usuario.tipo === 'admin') return;
+    if (!usuario.id || venta.usuarioId !== usuario.id) {
+      throw new NotFoundException('Venta no encontrada');
+    }
+  }
+
+  private assertAdminCancelacion(usuario?: CancelacionActor): void {
     if (!usuario || usuario.tipo !== 'admin') {
       throw new ForbiddenException(
         'Solo un administrador puede cancelar ventas',

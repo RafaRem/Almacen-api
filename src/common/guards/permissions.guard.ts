@@ -6,7 +6,10 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { UserModule } from '../enums/user-module.enum';
-import { REQUIRED_PERMISSION_KEY } from '../decorators/require-permission.decorator';
+import {
+  REQUIRED_ANY_PERMISSIONS_KEY,
+  REQUIRED_PERMISSION_KEY,
+} from '../decorators/require-permission.decorator';
 import { UsersPermissionsService } from '../../users/users-permissions.service';
 
 @Injectable()
@@ -17,12 +20,23 @@ export class PermissionsGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    const targets = [context.getHandler(), context.getClass()];
+    const requiredAny = this.reflector.getAllAndOverride<UserModule[]>(
+      REQUIRED_ANY_PERMISSIONS_KEY,
+      targets,
+    );
     const requiredModule = this.reflector.getAllAndOverride<UserModule>(
       REQUIRED_PERMISSION_KEY,
-      [context.getHandler(), context.getClass()],
+      targets,
     );
 
-    if (!requiredModule) {
+    const requiredModules = Array.isArray(requiredAny)
+      ? requiredAny
+      : requiredModule
+        ? [requiredModule]
+        : [];
+
+    if (requiredModules.length === 0) {
       return true;
     }
 
@@ -41,11 +55,14 @@ export class PermissionsGuard implements CanActivate {
       await this.usersPermissionsService.getPermissionsForUser(user.id);
 
     const hasPermission = permissions.some(
-      (p) => p.module === requiredModule && p.canView,
+      (permission) =>
+        permission.canView && requiredModules.includes(permission.module),
     );
 
     if (!hasPermission) {
-      throw new ForbiddenException(`Permiso requerido: ${requiredModule}`);
+      throw new ForbiddenException(
+        `Permiso requerido: ${requiredModules.join(' o ')}`,
+      );
     }
 
     return true;

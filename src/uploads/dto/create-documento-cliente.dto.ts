@@ -1,20 +1,30 @@
-import { IsEnum, IsOptional, IsDateString, IsString } from 'class-validator';
+import {
+  IsDateString,
+  IsEnum,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+} from 'class-validator';
 import { TipoDocumento } from '../../common/enums/tipo-documento.enum';
 
 export class CreateDocumentoClienteDto {
   @IsEnum(TipoDocumento)
   tipoDocumento: TipoDocumento;
 
-  @IsString()
+  @IsUUID()
   clienteId: string;
 
   @IsString()
+  @MaxLength(255)
   nombreArchivo: string;
 
   @IsString()
+  @MaxLength(500)
   rutaArchivo: string;
 
   @IsString()
+  @MaxLength(100)
   mimeType: string;
 
   @IsOptional()

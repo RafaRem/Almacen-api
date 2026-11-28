@@ -2,6 +2,10 @@ import { ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { PermissionsGuard } from './permissions.guard';
 import { UserModule } from '../enums/user-module.enum';
+import {
+  REQUIRED_ANY_PERMISSIONS_KEY,
+  REQUIRED_PERMISSION_KEY,
+} from '../decorators/require-permission.decorator';
 
 describe('PermissionsGuard', () => {
   let guard: PermissionsGuard;
@@ -100,5 +104,46 @@ describe('PermissionsGuard', () => {
     const result = await guard.canActivate(mockContext);
 
     expect(result).toBe(true);
+  });
+
+  it('should allow access when the user has one of multiple required permissions', async () => {
+    mockReflector.getAllAndOverride.mockImplementation((key: string) => {
+      if (key === REQUIRED_ANY_PERMISSIONS_KEY) {
+        return [UserModule.INVOICES, UserModule.BILLING];
+      }
+      return undefined;
+    });
+    mockContext.switchToHttp().getRequest.mockReturnValue({
+      user: { id: 'user-1', tipo: 'usuario' },
+    });
+    mockPermissionsService.getPermissionsForUser.mockResolvedValue([
+      { module: UserModule.BILLING, canView: true },
+    ]);
+
+    const result = await guard.canActivate(mockContext);
+
+    expect(result).toBe(true);
+  });
+
+  it('should reject when the user has none of multiple required permissions', async () => {
+    mockReflector.getAllAndOverride.mockImplementation((key: string) => {
+      if (key === REQUIRED_ANY_PERMISSIONS_KEY) {
+        return [UserModule.INVOICES, UserModule.BILLING];
+      }
+      if (key === REQUIRED_PERMISSION_KEY) {
+        return undefined;
+      }
+      return undefined;
+    });
+    mockContext.switchToHttp().getRequest.mockReturnValue({
+      user: { id: 'user-1', tipo: 'usuario' },
+    });
+    mockPermissionsService.getPermissionsForUser.mockResolvedValue([
+      { module: UserModule.PUNTO_VENTA, canView: true },
+    ]);
+
+    await expect(guard.canActivate(mockContext)).rejects.toThrow(
+      ForbiddenException,
+    );
   });
 });

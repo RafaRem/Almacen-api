@@ -12,10 +12,14 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { CartSessionService } from './cart-session.service';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 import { CartSessionDto, SaveCartDto } from './dto/cart-session.dto';
 
 @Controller('cart')
-@UseGuards(AuthGuard('jwt'))
+@UseGuards(AuthGuard('jwt'), PermissionsGuard)
+@RequirePermission(UserModule.PUNTO_VENTA)
 export class CartSessionController {
   constructor(private readonly cartSessionService: CartSessionService) {}
 

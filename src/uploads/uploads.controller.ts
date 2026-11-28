@@ -16,6 +16,9 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { UploadsService } from './uploads.service';
 import { CreateDocumentoClienteDto } from './dto/create-documento-cliente.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 import { StreamableFile } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -28,11 +31,12 @@ function sanitizeFilename(name: string): string {
 }
 
 @Controller('uploads')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@RequirePermission(UserModule.DOCUMENTS)
 export class UploadsController {
   constructor(private readonly uploadsService: UploadsService) {}
 
   @Post()
-  @UseGuards(JwtAuthGuard)
   @UseInterceptors(FileInterceptor('file'))
   upload(
     @UploadedFile() file: any,
@@ -42,13 +46,11 @@ export class UploadsController {
   }
 
   @Get('cliente/:clienteId')
-  @UseGuards(JwtAuthGuard)
   findByCliente(@Param('clienteId') clienteId: string) {
     return this.uploadsService.findByCliente(clienteId);
   }
 
   @Get(':id/descargar')
-  @UseGuards(JwtAuthGuard)
   async download(@Param('id') id: string, @Res() res: any): Promise<any> {
     const filePath = await this.uploadsService.getFilePath(id);
     const documento = await this.uploadsService.findOne(id);
@@ -67,7 +69,6 @@ export class UploadsController {
   }
 
   @Get(':id/ver')
-  @UseGuards(JwtAuthGuard)
   async ver(@Param('id') id: string, @Res() res: any): Promise<any> {
     const filePath = await this.uploadsService.getFilePath(id);
     const documento = await this.uploadsService.findOne(id);
@@ -92,13 +93,11 @@ export class UploadsController {
   }
 
   @Patch(':id/vigencia')
-  @UseGuards(JwtAuthGuard)
   updateVigencia(@Param('id') id: string, @Body('vigencia') vigencia: string) {
     return this.uploadsService.updateVigencia(id, vigencia);
   }
 
   @Delete(':id')
-  @UseGuards(JwtAuthGuard)
   remove(@Param('id') id: string) {
     return this.uploadsService.remove(id);
   }

@@ -23,8 +23,15 @@ import {
 import { UpdatePresentacionAliasDto } from './dto/update-presentacion-alias.dto';
 import { PresentacionesService } from './presentaciones.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
+import {
+  RequireAnyPermission,
+  RequirePermission,
+} from '../common/decorators/require-permission.decorator';
+import { UserModule } from '../common/enums/user-module.enum';
 
 @Controller('productos')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class ProductosController {
   constructor(
     private readonly productosService: ProductosService,
@@ -32,31 +39,47 @@ export class ProductosController {
   ) {}
 
   @Post()
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.INVENTORY)
   create(@Body() createProductoDto: CreateProductoDto) {
     return this.productosService.create(createProductoDto);
   }
 
   @Post('con-stock')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.INVENTORY)
   createConStock(@Body() dto: CreateProductoConStockDto, @Req() req) {
     return this.productosService.createConStock(dto, req.user?.id);
   }
 
   @Post('check-existence')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.PUNTO_VENTA,
+    UserModule.PURCHASE_ORDERS,
+    UserModule.RECEPTION,
+    UserModule.DISCOUNTS,
+    UserModule.BATCHES,
+    UserModule.LABORATORIES,
+  ])
   checkExistence(@Body() body: { codigosBarras: string[] }) {
     return this.productosService.checkExistence(body.codigosBarras);
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.PUNTO_VENTA,
+    UserModule.PURCHASE_ORDERS,
+    UserModule.RECEPTION,
+    UserModule.DISCOUNTS,
+    UserModule.BATCHES,
+    UserModule.LABORATORIES,
+  ])
   findAll() {
     return this.productosService.findAll();
   }
 
   @Get('empaques/pendientes')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.INVENTORY, UserModule.BATCHES])
   findEmpaquesPendientes(
     @Query('search') search?: string,
     @Query('estado') estado?: string,
@@ -65,13 +88,13 @@ export class ProductosController {
   }
 
   @Patch(':id/empaque/factor')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.INVENTORY)
   saveEmpaqueFactor(@Param('id') id: string, @Body() dto: EmpaqueFactorDto) {
     return this.presentacionesService.saveFactor(id, dto.piezasPorCaja);
   }
 
   @Patch(':id/empaque/lotes/:loteId/factor')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.INVENTORY)
   saveLoteFactor(
     @Param('id') id: string,
     @Param('loteId') loteId: string,
@@ -87,13 +110,13 @@ export class ProductosController {
   }
 
   @Post(':id/empaque/preview')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([UserModule.INVENTORY, UserModule.BATCHES])
   previewEmpaque(@Param('id') id: string, @Body() dto: EmpaquePreviewDto) {
     return this.presentacionesService.preview(id, dto);
   }
 
   @Post(':id/empaque/convertir')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.INVENTORY)
   convertirEmpaque(
     @Param('id') id: string,
     @Body() dto: EmpaqueConvertirDto,
@@ -107,31 +130,63 @@ export class ProductosController {
   }
 
   @Get('buscar')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.PUNTO_VENTA,
+    UserModule.PURCHASE_ORDERS,
+    UserModule.RECEPTION,
+    UserModule.DISCOUNTS,
+    UserModule.BATCHES,
+    UserModule.LABORATORIES,
+  ])
   findByNombre(@Query('q') nombre: string) {
     return this.productosService.findByNombre(nombre);
   }
 
   @Get('presentacion-codigo/:codigo')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.PUNTO_VENTA,
+    UserModule.PURCHASE_ORDERS,
+    UserModule.RECEPTION,
+    UserModule.DISCOUNTS,
+    UserModule.BATCHES,
+    UserModule.LABORATORIES,
+  ])
   findByPresentacionCodigo(@Param('codigo') codigo: string) {
     return this.presentacionesService.findByCodigoBarras(codigo);
   }
 
   @Get('codigo/:codigo')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.PUNTO_VENTA,
+    UserModule.PURCHASE_ORDERS,
+    UserModule.RECEPTION,
+    UserModule.DISCOUNTS,
+    UserModule.BATCHES,
+    UserModule.LABORATORIES,
+  ])
   findByCodigoBarras(@Param('codigo') codigo: string) {
     return this.productosService.findByCodigoBarras(codigo);
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequireAnyPermission([
+    UserModule.INVENTORY,
+    UserModule.PUNTO_VENTA,
+    UserModule.PURCHASE_ORDERS,
+    UserModule.RECEPTION,
+    UserModule.DISCOUNTS,
+    UserModule.BATCHES,
+    UserModule.LABORATORIES,
+  ])
   findOne(@Param('id') id: string) {
     return this.productosService.findOne(id);
   }
 
   @Patch(':id/presentaciones/alias')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.INVENTORY)
   updatePresentationAliases(
     @Param('id') id: string,
     @Body() dto: UpdatePresentacionAliasDto,
@@ -140,7 +195,7 @@ export class ProductosController {
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.INVENTORY)
   update(
     @Param('id') id: string,
     @Body() updateProductoDto: UpdateProductoDto,
@@ -149,7 +204,7 @@ export class ProductosController {
   }
 
   @Delete(':id')
-  @UseGuards(JwtAuthGuard)
+  @RequirePermission(UserModule.INVENTORY)
   remove(@Param('id') id: string) {
     return this.productosService.remove(id);
   }

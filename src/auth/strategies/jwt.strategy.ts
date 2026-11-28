@@ -3,13 +3,14 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { UsersService } from '../../users/users.service';
-import { User } from '../../users/entities/user.entity';
+import { User, UserStatusId } from '../../users/entities/user.entity';
 
 interface JwtPayload {
   sub: string;
   email: string;
   tipo: string;
   type?: string;
+  ver?: number;
 }
 
 @Injectable()
@@ -35,10 +36,23 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (payload.type && payload.type !== 'access') {
       throw new UnauthorizedException('Invalid token type');
     }
-    const user = await this.usersService.findOne(payload.sub);
-    if (!user) {
+
+    let user: User;
+    try {
+      user = await this.usersService.findOne(payload.sub);
+    } catch {
       throw new UnauthorizedException();
     }
+
+    if (!user || user.statusId !== UserStatusId.ACTIVE) {
+      throw new UnauthorizedException();
+    }
+
+    const tokenVersion = Number(payload.ver) || 0;
+    if (tokenVersion !== (Number(user.tokenVersion) || 0)) {
+      throw new UnauthorizedException('Session has been revoked');
+    }
+
     return user;
   }
 }

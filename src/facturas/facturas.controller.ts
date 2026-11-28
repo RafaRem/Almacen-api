@@ -17,11 +17,11 @@ import { CreateFacturaDto } from './dto/create-factura.dto';
 import { UpdateFacturaDto } from './dto/update-factura.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
-import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { RequireAnyPermission } from '../common/decorators/require-permission.decorator';
 import { UserModule } from '../common/enums/user-module.enum';
 
 @UseGuards(JwtAuthGuard, PermissionsGuard)
-@RequirePermission(UserModule.INVOICES)
+@RequireAnyPermission([UserModule.INVOICES, UserModule.BILLING])
 @Controller('facturas')
 export class FacturasController {
   constructor(private readonly facturasService: FacturasService) {}
@@ -72,7 +72,7 @@ export class FacturasController {
 
   @Post(':id/marcar-como-timbrada-demo')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermission(UserModule.INVOICES)
+  @RequireAnyPermission([UserModule.INVOICES, UserModule.BILLING])
   marcarComoTimbradaDemo(@Param('id', ParseUUIDPipe) id: string) {
     return this.facturasService.marcarComoTimbradaDemo(id);
   }

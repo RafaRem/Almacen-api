@@ -116,8 +116,19 @@ export class UsersService {
       await this.ensureAnotherActiveAdmin(user.id);
     }
 
+    const passwordChanged = Boolean(updateUserDto.password);
+    const roleChanged =
+      updateUserDto.tipo !== undefined && updateUserDto.tipo !== user.tipo;
+    const statusChanged =
+      updateUserDto.statusId !== undefined &&
+      updateUserDto.statusId !== user.statusId;
+
     if (updateUserDto.password) {
       updateUserDto.password = await bcrypt.hash(updateUserDto.password, 10);
+    }
+
+    if (passwordChanged || roleChanged || statusChanged) {
+      user.tokenVersion = (Number(user.tokenVersion) || 0) + 1;
     }
 
     Object.assign(user, updateUserDto);

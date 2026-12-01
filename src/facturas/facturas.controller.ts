@@ -11,6 +11,7 @@ import {
   HttpCode,
   HttpStatus,
   UseGuards,
+  Res,
 } from '@nestjs/common';
 import { FacturasService } from './facturas.service';
 import { CreateFacturaDto } from './dto/create-factura.dto';
@@ -19,6 +20,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
 import { RequireAnyPermission } from '../common/decorators/require-permission.decorator';
 import { UserModule } from '../common/enums/user-module.enum';
+import * as fs from 'fs';
 
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @RequireAnyPermission([UserModule.INVOICES, UserModule.BILLING])
@@ -55,6 +57,16 @@ export class FacturasController {
     @Body('clienteId') clienteId?: string,
   ) {
     return this.facturasService.preview(productos, clienteId);
+  }
+
+  @Get(':id/xml')
+  downloadXml(@Param('id', ParseUUIDPipe) id: string, @Res() res: any) {
+    return this.sendArchivo(id, 'xml', res);
+  }
+
+  @Get(':id/pdf')
+  downloadPdf(@Param('id', ParseUUIDPipe) id: string, @Res() res: any) {
+    return this.sendArchivo(id, 'pdf', res);
   }
 
   @Get(':id')
@@ -96,5 +108,22 @@ export class FacturasController {
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.facturasService.remove(id);
+  }
+  private async sendArchivo(
+    id: string,
+    tipo: 'xml' | 'pdf',
+    res: any,
+  ): Promise<any> {
+    const archivo = await this.facturasService.getArchivoFile(id, tipo);
+    const fileName = archivo.fileName.replace(/["\r\n;]/g, '');
+    res.setHeader('Content-Type', archivo.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const stream = fs.createReadStream(archivo.filePath);
+    stream.pipe(res);
+    return new Promise<void>((resolve, reject) => {
+      stream.on('end', () => resolve());
+      stream.on('error', (error) => reject(error));
+    });
   }
 }

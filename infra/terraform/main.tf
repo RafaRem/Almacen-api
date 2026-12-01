@@ -383,6 +383,11 @@ resource "azurerm_container_app" "api" {
       }
 
       env {
+        name  = "CORS_ORIGINS"
+        value = "http://tauri.localhost"
+      }
+
+      env {
         name  = "JWT_EXPIRES_IN"
         value = "1d"
       }

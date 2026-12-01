@@ -1,6 +1,6 @@
 import {
   IsUUID,
-  IsNumber,
+  IsInt,
   IsEnum,
   IsString,
   IsNotEmpty,
@@ -18,8 +18,8 @@ export class TransferirLoteDto {
   @IsUUID()
   loteOrigenId: string;
 
-  @IsNumber()
-  @Min(0.01)
+  @IsInt()
+  @Min(1)
   cantidad: number;
 
   @IsEnum(AlmacenTipo)

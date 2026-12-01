@@ -8,6 +8,7 @@ import {
   Query,
   Request,
   UseGuards,
+  Res,
 } from '@nestjs/common';
 import { FacturacionGlobalService } from './facturacion-global.service';
 import {
@@ -20,6 +21,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
 import { RequireAnyPermission } from '../common/decorators/require-permission.decorator';
 import { UserModule } from '../common/enums/user-module.enum';
+import * as fs from 'fs';
 
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @RequireAnyPermission([UserModule.INVOICES, UserModule.BILLING])
@@ -79,6 +81,16 @@ export class FacturacionGlobalController {
     return this.facturacionGlobalService.generar(dto, req.user?.id);
   }
 
+  @Get(':id/xml')
+  downloadXml(@Param('id', ParseUUIDPipe) id: string, @Res() res: any) {
+    return this.sendArchivo(id, 'xml', res);
+  }
+
+  @Get(':id/pdf')
+  downloadPdf(@Param('id', ParseUUIDPipe) id: string, @Res() res: any) {
+    return this.sendArchivo(id, 'pdf', res);
+  }
+
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.facturacionGlobalService.findOne(id);
@@ -98,5 +110,25 @@ export class FacturacionGlobalController {
     @Body() dto: CorregirGlobalDto,
   ) {
     return this.facturacionGlobalService.corregir(id, dto.ventaId);
+  }
+  private async sendArchivo(
+    id: string,
+    tipo: 'xml' | 'pdf',
+    res: any,
+  ): Promise<any> {
+    const archivo = await this.facturacionGlobalService.getArchivoFile(
+      id,
+      tipo,
+    );
+    const fileName = archivo.fileName.replace(/["\r\n;]/g, '');
+    res.setHeader('Content-Type', archivo.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const stream = fs.createReadStream(archivo.filePath);
+    stream.pipe(res);
+    return new Promise<void>((resolve, reject) => {
+      stream.on('end', () => resolve());
+      stream.on('error', (error) => reject(error));
+    });
   }
 }

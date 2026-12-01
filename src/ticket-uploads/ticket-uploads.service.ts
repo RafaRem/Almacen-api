@@ -2,6 +2,7 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfiguracionSistema } from '../configuracion/entities/configuracion-sistema.entity';
+import { getUploadsRoot } from '../common/utils/upload-path';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -14,11 +15,22 @@ interface MulterFile {
   buffer: Buffer;
 }
 
+const LOGO_MIME_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+};
+
+const LOGO_MIME_TYPES: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+};
+
 @Injectable()
 export class TicketUploadsService {
-  private readonly uploadsDir = fs.existsSync('/uploads')
-    ? '/uploads/ticket'
-    : path.join(process.cwd(), 'uploads', 'ticket');
+  private readonly uploadsDir = path.join(getUploadsRoot(), 'ticket');
 
   constructor(
     @InjectRepository(ConfiguracionSistema)
@@ -37,8 +49,8 @@ export class TicketUploadsService {
       throw new BadRequestException('No se proporcionó archivo');
     }
 
-    const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
-    if (!allowedMimeTypes.includes(file.mimetype)) {
+    const extension = LOGO_MIME_EXTENSIONS[file.mimetype];
+    if (!extension) {
       throw new BadRequestException(
         'Tipo de archivo no permitido. Solo JPG, PNG o WEBP',
       );
@@ -51,51 +63,57 @@ export class TicketUploadsService {
       );
     }
 
-    const previousLogo = await this.getLogoUrl();
+    const previousLogo = this.findLogoFile();
     if (previousLogo) {
       try {
-        const oldPath = path.join(
-          process.cwd(),
-          previousLogo.replace(/^\//, ''),
-        );
-        if (fs.existsSync(oldPath)) {
-          fs.unlinkSync(oldPath);
-        }
-      } catch (e) {
-        console.error('Error deleting previous logo:', e);
+        fs.unlinkSync(previousLogo);
+      } catch {
+        // Si no se puede borrar el anterior, el nuevo logo sigue siendo válido.
       }
     }
 
-    const ext = path.extname(file.originalname);
-    const fileName = `logo${ext}`;
-    const filePath = path.join(this.uploadsDir, fileName);
+    const fileName = `logo${extension}`;
+    fs.writeFileSync(path.join(this.uploadsDir, fileName), file.buffer);
 
-    fs.writeFileSync(filePath, file.buffer);
-
-    const logoUrl = `/uploads/ticket/${fileName}`;
-
+    const logoUrl = '/public/ticket/logo';
     await this.saveLogoUrl(logoUrl, userId);
 
     return { logoUrl };
   }
 
   async getLogoUrl(): Promise<string | null> {
+    const logoFile = await this.getLogoFile();
+    return logoFile ? '/public/ticket/logo' : null;
+  }
+
+  async getLogoFile(): Promise<{
+    filePath: string;
+    mimeType: string;
+  } | null> {
     const config = await this.configuracionRepository.findOne({
       where: { clave: 'ticket_logo' },
     });
-    return config?.valor?.logoUrl || null;
+    if (!config || config.activo === false) {
+      return null;
+    }
+
+    const filePath = this.findLogoFile();
+    if (!filePath) return null;
+
+    const extension = path.extname(filePath).toLowerCase();
+    const mimeType = LOGO_MIME_TYPES[extension];
+    if (!mimeType) return null;
+
+    return { filePath, mimeType };
   }
 
   async deleteLogo(userId: string): Promise<{ success: boolean }> {
-    const logoUrl = await this.getLogoUrl();
-    if (logoUrl) {
+    const logoFile = this.findLogoFile();
+    if (logoFile) {
       try {
-        const filePath = path.join(process.cwd(), logoUrl.replace(/^\//, ''));
-        if (fs.existsSync(filePath)) {
-          fs.unlinkSync(filePath);
-        }
-      } catch (e) {
-        console.error('Error deleting logo file:', e);
+        fs.unlinkSync(logoFile);
+      } catch {
+        // La configuración se desactiva aunque el archivo ya no exista.
       }
     }
 
@@ -104,10 +122,23 @@ export class TicketUploadsService {
     });
     if (config) {
       config.activo = false;
+      config.updatedBy = userId;
       await this.configuracionRepository.save(config);
     }
 
     return { success: true };
+  }
+
+  private findLogoFile(): string | null {
+    if (!fs.existsSync(this.uploadsDir)) return null;
+
+    const candidates = ['logo.png', 'logo.jpg', 'logo.jpeg', 'logo.webp'];
+    for (const fileName of candidates) {
+      const filePath = path.join(this.uploadsDir, fileName);
+      if (fs.existsSync(filePath)) return filePath;
+    }
+
+    return null;
   }
 
   private async saveLogoUrl(logoUrl: string, userId: string): Promise<void> {

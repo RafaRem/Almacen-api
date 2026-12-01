@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
+import { existsSync } from 'fs';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import {
@@ -17,6 +18,7 @@ import { PeriodoGlobalDto } from './dto/facturacion-global.dto';
 import { VentasService } from '../ventas/ventas.service';
 import { FacturapiService } from '../facturapi/facturapi.service';
 import { ConfiguracionesService } from '../configuraciones/configuraciones.service';
+import { resolveUploadPath } from '../common/utils/upload-path';
 import {
   DATOS_FACTURACION_GLOBAL,
   VARIANTE_GLOBAL_DEFAULT,
@@ -26,9 +28,7 @@ function round2(value: number): number {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 }
 
-type VentaPendienteGlobal = Awaited<
-  ReturnType<VentasService['findOne']>
-> & {
+type VentaPendienteGlobal = Awaited<ReturnType<VentasService['findOne']>> & {
   tieneDatosFiscales: boolean;
 };
 
@@ -156,7 +156,9 @@ export class FacturacionGlobalService {
     return ventas;
   }
 
-  private async resolverTasasIva(detalles: any[]): Promise<Map<string, number>> {
+  private async resolverTasasIva(
+    detalles: any[],
+  ): Promise<Map<string, number>> {
     const tasas = new Map<string, number>();
 
     const loteIds = [...new Set(detalles.map((d) => d.loteId).filter(Boolean))];
@@ -211,14 +213,16 @@ export class FacturacionGlobalService {
   getConfig() {
     return {
       default: VARIANTE_GLOBAL_DEFAULT,
-      variantes: Object.entries(DATOS_FACTURACION_GLOBAL).map(([id, value]) => ({
-        id,
-        descripcion: value.descripcion,
-        cp: value.cp,
-        serie: value.serie,
-        receptor: value.receptor,
-        periodicidades: value.periodicidades,
-      })),
+      variantes: Object.entries(DATOS_FACTURACION_GLOBAL).map(
+        ([id, value]) => ({
+          id,
+          descripcion: value.descripcion,
+          cp: value.cp,
+          serie: value.serie,
+          receptor: value.receptor,
+          periodicidades: value.periodicidades,
+        }),
+      ),
     };
   }
 
@@ -339,7 +343,10 @@ export class FacturacionGlobalService {
     }
   }
 
-  async generar(dto: PeriodoGlobalDto & { serie?: string }, usuarioId?: string) {
+  async generar(
+    dto: PeriodoGlobalDto & { serie?: string },
+    usuarioId?: string,
+  ) {
     const periodo = this.buildPeriodo(dto);
     const ivaGlobal = await this.configuracionesService.getIvaGlobal();
     const ventas = await this.getVentasPendientes(periodo.inicio, periodo.fin);
@@ -538,10 +545,7 @@ export class FacturacionGlobalService {
       throw new BadRequestException('La factura global ya está cancelada');
     }
 
-    if (
-      global.estado === FacturaGlobalEstado.TIMBRADA &&
-      global.facturapiId
-    ) {
+    if (global.estado === FacturaGlobalEstado.TIMBRADA && global.facturapiId) {
       await this.facturapiService.cancelInvoice(global.facturapiId, motivo);
     }
 
@@ -600,6 +604,34 @@ export class FacturacionGlobalService {
 
     await this.facturaGlobalRepository.save(global);
     return this.findOne(id);
+  }
+
+  async getArchivoFile(
+    id: string,
+    tipo: 'xml' | 'pdf',
+  ): Promise<{ filePath: string; fileName: string; mimeType: string }> {
+    const global = await this.findOne(id);
+    const relativePath = tipo === 'xml' ? global.xmlPath : global.pdfPath;
+
+    if (!relativePath) {
+      throw new NotFoundException(
+        `Archivo ${tipo.toUpperCase()} no disponible`,
+      );
+    }
+
+    const filePath = resolveUploadPath(relativePath);
+    if (!existsSync(filePath)) {
+      throw new NotFoundException(
+        `Archivo ${tipo.toUpperCase()} no encontrado`,
+      );
+    }
+
+    const fileName = filePath.split(/[\\/]/).pop() || `factura-global.${tipo}`;
+    return {
+      filePath,
+      fileName,
+      mimeType: tipo === 'xml' ? 'application/xml' : 'application/pdf',
+    };
   }
 
   private async downloadInvoiceFiles(global: FacturaGlobal): Promise<void> {

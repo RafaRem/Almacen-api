@@ -1,6 +1,6 @@
 import {
   IsUUID,
-  IsNumber,
+  IsInt,
   IsPositive,
   IsEnum,
   IsOptional,
@@ -24,7 +24,7 @@ export class CreateMovimientoAlmacenDto {
   @IsEnum(AlmacenTipo)
   almacenDestino: AlmacenTipo | null;
 
-  @IsNumber()
+  @IsInt()
   @Min(1)
   cantidad: number;
 

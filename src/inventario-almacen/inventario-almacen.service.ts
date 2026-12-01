@@ -263,6 +263,7 @@ export class InventarioAlmacenService {
     precioVentaFijo?: number | null,
     observacionMovimiento?: string,
   ): Promise<InventarioAlmacen> {
+    this.assertCantidadPiezas(cantidad);
     const repo = managerArg
       ? managerArg.getRepository(InventarioAlmacen)
       : this.inventarioRepository;
@@ -816,6 +817,7 @@ export class InventarioAlmacenService {
     observaciones?: string,
     metadata?: MovimientoMetadata,
   ): Promise<InventarioAlmacen> {
+    this.assertCantidadPiezas(cantidad);
     return this.dataSource.transaction(async (manager) => {
       const inventarioOrigen = await manager.findOne(InventarioAlmacen, {
         where: { productoId, loteId, almacenTipo: almacenTipoOrigen },
@@ -945,6 +947,9 @@ export class InventarioAlmacenService {
       error: string;
     }[];
   }> {
+    for (const item of items) {
+      this.assertCantidadPiezas(item.cantidad);
+    }
     return this.dataSource.transaction(async (manager) => {
       const errors: string[] = [];
       const failedItems: {
@@ -1462,6 +1467,7 @@ export class InventarioAlmacenService {
     nuevoNumeroLote?: string,
     nuevaFechaCaducidad?: string,
   ): Promise<{ origen: InventarioAlmacen; destino: InventarioAlmacen }> {
+    this.assertCantidadPiezas(cantidad);
     return this.dataSource.transaction(async (manager) => {
       const inventarioOrigen = await manager.findOne(InventarioAlmacen, {
         where: { productoId, loteId: loteOrigenId, almacenTipo },
@@ -1670,5 +1676,14 @@ export class InventarioAlmacenService {
         loteDestinoNumero,
       };
     });
+  }
+
+  private assertCantidadPiezas(cantidad: number): void {
+    const value = Number(cantidad);
+    if (!Number.isInteger(value) || value < 1) {
+      throw new BadRequestException(
+        'La cantidad debe ser un número entero de piezas mayor o igual a 1',
+      );
+    }
   }
 }

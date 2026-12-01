@@ -7,6 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { ILike, In, Raw, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
+import { existsSync } from 'fs';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { Factura } from './entities/factura.entity';
@@ -17,6 +18,7 @@ import { Producto } from '../productos/entities/producto.entity';
 import { Cliente } from '../clientes/entities/cliente.entity';
 import { FacturaStatus } from './entities/factura.entity';
 import { FacturapiService } from '../facturapi/facturapi.service';
+import { resolveUploadPath } from '../common/utils/upload-path';
 import { PresentacionesService } from '../productos/presentaciones.service';
 import { Venta } from '../ventas/entities/venta.entity';
 import { DetalleVenta } from '../ventas/entities/detalle-venta.entity';
@@ -208,7 +210,9 @@ export class FacturasService {
       order: { id: 'ASC' },
     });
     if (detallesVenta.length === 0) {
-      throw new BadRequestException('La venta no tiene productos para facturar');
+      throw new BadRequestException(
+        'La venta no tiene productos para facturar',
+      );
     }
 
     return detallesVenta.map((detalle) => {
@@ -225,8 +229,7 @@ export class FacturasService {
         detalle.presentacionAlias?.trim() ||
         detalle.presentacion?.alias?.trim() ||
         '';
-      const nombreVisible =
-        alias || detalle.producto?.nombre || 'Producto';
+      const nombreVisible = alias || detalle.producto?.nombre || 'Producto';
       const descripcion = esCaja
         ? `${nombreVisible} (Caja ${factorUnidades} pzas)`
         : nombreVisible;
@@ -235,8 +238,7 @@ export class FacturasService {
       const descuento = Number(detalle.descuentoLinea) || 0;
       const importeBruto = round2(precioUnitario * cantidad);
       const importe = round2(importeBruto - descuento);
-      const ivaTasa =
-        detalle.ivaTasa != null ? Number(detalle.ivaTasa) : null;
+      const ivaTasa = detalle.ivaTasa != null ? Number(detalle.ivaTasa) : null;
 
       const impuestos: ImpuestosLinea[] = [];
       if (ivaTasa != null && ivaTasa > 0) {
@@ -267,8 +269,7 @@ export class FacturasService {
           (esCaja ? 'XBX' : detalle.producto?.claveUnidad || 'H87'),
         descripcion,
         cantidad,
-        unidad:
-          detalle.unidad || (esCaja ? 'Caja' : 'Pieza'),
+        unidad: detalle.unidad || (esCaja ? 'Caja' : 'Pieza'),
         valorUnitario: precioUnitario,
         descuento,
         importe,
@@ -303,8 +304,7 @@ export class FacturasService {
         : await this.presentacionesService.findDefault(prod.productoId);
       const factorUnidades = Number(presentacion?.factorUnidades) || 1;
       const esCaja = presentacion?.tipo === 'CAJA';
-      const nombreVisible =
-        presentacion?.alias?.trim() || producto.nombre;
+      const nombreVisible = presentacion?.alias?.trim() || producto.nombre;
 
       const cantidad = prod.cantidad;
       const descuento = prod.descuento || 0;
@@ -331,7 +331,7 @@ export class FacturasService {
         loteId: prod.loteId || undefined,
         presentacionId: presentacion?.id || null,
         claveProdServ: producto.claveProdServ || '01010101',
-        claveUnidad: esCaja ? 'XBX' : (producto.claveUnidad || 'H87'),
+        claveUnidad: esCaja ? 'XBX' : producto.claveUnidad || 'H87',
         descripcion: esCaja
           ? `${nombreVisible} (Caja ${factorUnidades} pzas)`
           : nombreVisible,
@@ -348,9 +348,11 @@ export class FacturasService {
     return detalles;
   }
 
-  private async resolverTasaImpuesto(
-    prod: { productoId?: string; loteId?: string; tasaImpuesto?: number },
-  ): Promise<number> {
+  private async resolverTasaImpuesto(prod: {
+    productoId?: string;
+    loteId?: string;
+    tasaImpuesto?: number;
+  }): Promise<number> {
     if (prod.tasaImpuesto !== undefined && prod.tasaImpuesto !== null) {
       const tasa = Number(prod.tasaImpuesto);
       if (!Number.isNaN(tasa)) return tasa;
@@ -558,8 +560,7 @@ export class FacturasService {
         : await this.presentacionesService.findDefault(prod.productoId!);
       const factorUnidades = Number(presentacion?.factorUnidades) || 1;
       const esCaja = presentacion?.tipo === 'CAJA';
-      const nombreVisible =
-        presentacion?.alias?.trim() || producto.nombre;
+      const nombreVisible = presentacion?.alias?.trim() || producto.nombre;
 
       const cantidad = prod.cantidad!;
       const descuento = prod.descuento || 0;
@@ -585,7 +586,7 @@ export class FacturasService {
         loteId: prod.loteId || undefined,
         presentacionId: presentacion?.id || null,
         claveProdServ: producto.claveProdServ || '01010101',
-        claveUnidad: esCaja ? 'XBX' : (producto.claveUnidad || 'H87'),
+        claveUnidad: esCaja ? 'XBX' : producto.claveUnidad || 'H87',
         descripcion: esCaja
           ? `${nombreVisible} (Caja ${factorUnidades} pzas)`
           : nombreVisible,
@@ -838,6 +839,34 @@ export class FacturasService {
     };
   }
 
+  async getArchivoFile(
+    id: string,
+    tipo: 'xml' | 'pdf',
+  ): Promise<{ filePath: string; fileName: string; mimeType: string }> {
+    const factura = await this.findOne(id);
+    const relativePath = tipo === 'xml' ? factura.xmlPath : factura.pdfPath;
+
+    if (!relativePath) {
+      throw new NotFoundException(
+        `Archivo ${tipo.toUpperCase()} no disponible`,
+      );
+    }
+
+    const filePath = resolveUploadPath(relativePath);
+    if (!existsSync(filePath)) {
+      throw new NotFoundException(
+        `Archivo ${tipo.toUpperCase()} no encontrado`,
+      );
+    }
+
+    const fileName = filePath.split(/[\\/]/).pop() || `factura.${tipo}`;
+    return {
+      filePath,
+      fileName,
+      mimeType: tipo === 'xml' ? 'application/xml' : 'application/pdf',
+    };
+  }
+
   private async downloadInvoiceFiles(factura: Factura): Promise<void> {
     if (!factura.facturapiId) return;
 
@@ -929,7 +958,10 @@ export class FacturasService {
   }> {
     const detalles = await this.calcularDetalles(productos);
 
-    const subtotal = detalles.reduce((sum, d) => sum + Number(d.importeBruto), 0);
+    const subtotal = detalles.reduce(
+      (sum, d) => sum + Number(d.importeBruto),
+      0,
+    );
     const descuentoTotal = detalles.reduce(
       (sum, d) => sum + Number(d.descuento),
       0,

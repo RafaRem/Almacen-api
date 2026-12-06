@@ -5,7 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ILike, In, Raw, Repository } from 'typeorm';
+import { EntityManager, ILike, In, Raw, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 import { existsSync } from 'fs';
 import { mkdir, writeFile } from 'fs/promises';
@@ -52,11 +52,13 @@ export class FacturasService {
     private readonly presentacionesService: PresentacionesService,
   ) {}
 
-  async create(createFacturaDto: CreateFacturaDto): Promise<Factura> {
+  async create(
+    createFacturaDto: CreateFacturaDto,
+    usuarioId?: string,
+  ): Promise<Factura> {
     const {
-      clienteId,
+      clienteId: clienteIdSolicitado,
       ventaId,
-      productos,
       tipoComprobante,
       metodoPago,
       formaPago,
@@ -71,132 +73,191 @@ export class FacturasService {
       emisorRegimenFiscal,
     } = createFacturaDto;
 
-    let cliente: Cliente | null = null;
-    if (clienteId) {
-      cliente = await this.clienteRepository.findOne({
-        where: { id: clienteId },
-      });
-      if (!cliente) {
-        throw new NotFoundException(
-          `Cliente con ID ${clienteId} no encontrado`,
-        );
-      }
-    }
+    const factura = await this.facturaRepository.manager.transaction(
+      async (manager) => {
+        const venta = await manager.findOne(Venta, {
+          where: { id: ventaId },
+          lock: { mode: 'pessimistic_write' },
+        });
 
-    if (ventaId) {
-      const existing = await this.facturaRepository.findOne({
-        where: {
+        if (!venta) {
+          throw new NotFoundException(`Venta con ID ${ventaId} no encontrada`);
+        }
+
+        if (Number(venta.statusId) !== 1) {
+          throw new BadRequestException(
+            'No se puede facturar una venta que no está activa',
+          );
+        }
+
+        const clienteRepo = manager.getRepository(Cliente);
+
+        if (venta.clienteId && clienteIdSolicitado !== venta.clienteId) {
+          if (clienteIdSolicitado) {
+            throw new BadRequestException(
+              'El cliente de la factura debe coincidir con el cliente de la venta',
+            );
+          }
+        }
+
+        const clienteId = venta.clienteId || clienteIdSolicitado;
+        if (!clienteId) {
+          throw new BadRequestException(
+            'La venta no tiene cliente. Selecciona el cliente que se usará para facturar.',
+          );
+        }
+
+        const cliente = await clienteRepo.findOne({
+          where: { id: clienteId },
+        });
+        if (!cliente) {
+          throw new NotFoundException(
+            `Cliente con ID ${clienteId} no encontrado`,
+          );
+        }
+        if (Number(cliente.statusId) !== 1) {
+          throw new BadRequestException('El cliente está inactivo');
+        }
+
+        const existing = await manager.findOne(Factura, {
+          where: {
+            ventaId,
+            statusId: In([FacturaStatus.BORRADOR, FacturaStatus.TIMBRADA]),
+          },
+        });
+        if (existing) {
+          throw new BadRequestException(
+            `La venta ${ventaId} ya tiene una factura asociada`,
+          );
+        }
+
+        const enGlobal = await manager.query(
+          `SELECT 1
+           FROM factura_global_detalle d
+           JOIN factura_global g ON g.id = d.factura_global_id
+           WHERE d.venta_id = $1
+             AND d.activo = true
+             AND g.estado IN ('BORRADOR', 'TIMBRADA')
+           LIMIT 1`,
+          [ventaId],
+        );
+        if (enGlobal.length > 0) {
+          throw new BadRequestException(
+            'La venta pertenece a una factura global activa. Cancela o corrige la factura global antes de facturarla individualmente.',
+          );
+        }
+
+        const faltantesFiscales = await this.getDatosFiscalesFaltantes(
+          manager,
+          cliente,
+        );
+        const notaFiscal =
+          faltantesFiscales.length > 0
+            ? `Aviso: cliente sin datos fiscales completos (falta ${faltantesFiscales.join(', ')}).`
+            : null;
+        const observacionesFactura =
+          [observaciones, notaFiscal].filter(Boolean).join('\n') || null;
+
+        let nuevoFolio: number;
+        try {
+          const result = await manager.query(
+            `SELECT nextval('facturas_folio_seq') AS folio`,
+          );
+          nuevoFolio = Number(result[0].folio);
+        } catch {
+          const result = await manager.query(
+            `SELECT COALESCE(MAX(folio), 0) + 1 AS folio FROM facturas`,
+          );
+          nuevoFolio = Number(result[0].folio);
+        }
+
+        const detallesData = await this.calcularDetallesDesdeVenta(
           ventaId,
-          statusId: In([FacturaStatus.BORRADOR, FacturaStatus.TIMBRADA]),
-        },
-      });
-      if (existing) {
-        throw new BadRequestException(
-          `La venta ${ventaId} ya tiene una factura asociada`,
+          manager,
         );
-      }
 
-      const enGlobal = await this.facturaRepository.manager.query(
-        `SELECT 1
-         FROM factura_global_detalle d
-         JOIN factura_global g ON g.id = d.factura_global_id
-         WHERE d.venta_id = $1
-           AND d.activo = true
-           AND g.estado IN ('BORRADOR', 'TIMBRADA')
-         LIMIT 1`,
-        [ventaId],
-      );
-      if (enGlobal.length > 0) {
-        throw new BadRequestException(
-          'La venta pertenece a una factura global activa. Cancela o corrige la factura global antes de facturarla individualmente.',
+        const subtotal = detallesData.reduce(
+          (sum, d) => sum + Number(d.importeBruto),
+          0,
         );
-      }
-    }
+        const descuentoTotal = detallesData.reduce(
+          (sum, d) => sum + Number(d.descuento),
+          0,
+        );
 
-    let nuevoFolio: number;
-    try {
-      const result = await this.facturaRepository.query(
-        `SELECT nextval('facturas_folio_seq') AS folio`,
-      );
-      nuevoFolio = Number(result[0].folio);
-    } catch {
-      const result = await this.facturaRepository.query(
-        `SELECT COALESCE(MAX(folio), 0) + 1 AS folio FROM facturas`,
-      );
-      nuevoFolio = Number(result[0].folio);
-    }
+        const totalImpuestos = detallesData.reduce((sum, d) => {
+          if (d.impuestos) {
+            return (
+              sum +
+              d.impuestos.reduce(
+                (impSum: number, imp: ImpuestosLinea) =>
+                  impSum + Number(imp.importe),
+                0,
+              )
+            );
+          }
+          return sum;
+        }, 0);
 
-    const detallesData = ventaId
-      ? await this.calcularDetallesDesdeVenta(ventaId)
-      : await this.calcularDetalles(productos);
+        const total = subtotal - descuentoTotal + totalImpuestos;
 
-    const subtotal = detallesData.reduce(
-      (sum, d) => sum + Number(d.importeBruto),
-      0,
+        const nuevaFactura = manager.getRepository(Factura).create({
+          serie,
+          folio: nuevoFolio,
+          tipoComprobante,
+          lugarExpedicion,
+          formaPago,
+          metodoPago,
+          usoCfdi,
+          moneda: moneda || 'MXN',
+          tipoCambio: tipoCambio || 1,
+          subtotal,
+          descuentoTotal,
+          totalImpuestosTrasladados: totalImpuestos,
+          totalImpuestosRetenidos: 0,
+          total,
+          observaciones: observacionesFactura || undefined,
+          statusId: FacturaStatus.BORRADOR,
+          clienteId,
+          ventaId,
+          usuarioId,
+          emisorNombre,
+          emisorRfc,
+          emisorRegimenFiscal,
+        });
+
+        await manager.save(nuevaFactura);
+
+        const detalleRepo = manager.getRepository(FacturaDetalle);
+        for (const det of detallesData) {
+          const detalle = detalleRepo.create({
+            ...det,
+            facturaId: nuevaFactura.id,
+          } as Partial<FacturaDetalle>);
+          await detalleRepo.save(detalle);
+        }
+
+        if (!venta.clienteId) {
+          const notaVenta = `[${new Date().toISOString()}] Cliente asignado al facturar: ${clienteId}${usuarioId ? ` por ${usuarioId}` : ''}`;
+          venta.clienteId = clienteId;
+          venta.observaciones = venta.observaciones
+            ? `${venta.observaciones}\n${notaVenta}`
+            : notaVenta;
+          await manager.save(venta);
+        }
+
+        return nuevaFactura;
+      },
     );
-    const descuentoTotal = detallesData.reduce(
-      (sum, d) => sum + Number(d.descuento),
-      0,
-    );
-
-    const totalImpuestos = detallesData.reduce((sum, d) => {
-      if (d.impuestos) {
-        return (
-          sum +
-          d.impuestos.reduce(
-            (impSum: number, imp: ImpuestosLinea) =>
-              impSum + Number(imp.importe),
-            0,
-          )
-        );
-      }
-      return sum;
-    }, 0);
-
-    const total = subtotal - descuentoTotal + totalImpuestos;
-
-    const facturaData = {
-      serie,
-      folio: nuevoFolio,
-      tipoComprobante,
-      lugarExpedicion,
-      formaPago,
-      metodoPago,
-      usoCfdi,
-      moneda: moneda || 'MXN',
-      tipoCambio: tipoCambio || 1,
-      subtotal,
-      descuentoTotal,
-      totalImpuestosTrasladados: totalImpuestos,
-      totalImpuestosRetenidos: 0,
-      total,
-      observaciones,
-      statusId: FacturaStatus.BORRADOR,
-      clienteId,
-      ventaId,
-      emisorNombre,
-      emisorRfc,
-      emisorRegimenFiscal,
-    };
-
-    const factura = this.facturaRepository.create(facturaData);
-    await this.facturaRepository.save(factura);
-
-    for (const det of detallesData) {
-      const detalle = this.facturaDetalleRepository.create({
-        ...det,
-        facturaId: factura.id,
-      } as Partial<FacturaDetalle>);
-      await this.facturaDetalleRepository.save(detalle);
-    }
 
     return this.findOne(factura.id);
   }
 
   private async calcularDetallesDesdeVenta(
     ventaId: string,
+    managerArg?: EntityManager,
   ): Promise<Partial<FacturaDetalle>[]> {
-    const manager = this.facturaRepository.manager;
+    const manager = managerArg || this.facturaRepository.manager;
     const venta = await manager.getRepository(Venta).findOne({
       where: { id: ventaId },
     });
@@ -473,66 +534,73 @@ export class FacturasService {
     id: string,
     updateFacturaDto: UpdateFacturaDto,
   ): Promise<Factura> {
-    const factura = await this.findOne(id);
+    return this.facturaRepository.manager.transaction(async (manager) => {
+      const factura = await manager.findOne(Factura, { where: { id } });
 
-    if (factura.statusId !== FacturaStatus.BORRADOR) {
-      throw new BadRequestException(
-        'Solo se pueden editar facturas en estado borrador',
-      );
-    }
-
-    const { productos, ...datosCabecera } = updateFacturaDto;
-
-    Object.assign(factura, datosCabecera);
-
-    if (productos && productos.length > 0) {
-      await this.facturaDetalleRepository.delete({ facturaId: id });
-
-      const detallesData = factura.ventaId
-        ? await this.calcularDetallesDesdeVenta(factura.ventaId)
-        : await this.calcularDetallesFromUpdate(productos);
-
-      for (const det of detallesData) {
-        const detalle = this.facturaDetalleRepository.create({
-          ...det,
-          facturaId: factura.id,
-        } as Partial<FacturaDetalle>);
-        await this.facturaDetalleRepository.save(detalle);
+      if (!factura) {
+        throw new NotFoundException(`Factura con ID ${id} no encontrada`);
       }
 
-      const detalles = await this.facturaDetalleRepository.find({
-        where: { facturaId: id },
-      });
+      if (factura.statusId !== FacturaStatus.BORRADOR) {
+        throw new BadRequestException(
+          'Solo se pueden editar facturas en estado borrador',
+        );
+      }
 
-      const subtotal = detalles.reduce(
-        (sum, d) => sum + Number(d.importeBruto),
-        0,
-      );
-      const descuentoTotal = detalles.reduce(
-        (sum, d) => sum + Number(d.descuento),
-        0,
-      );
-      const totalImpuestos = detalles.reduce((sum, d) => {
-        if (d.impuestos) {
-          return (
-            sum +
-            (d.impuestos as ImpuestosLinea[]).reduce(
-              (impSum: number, imp: ImpuestosLinea) =>
-                impSum + Number(imp.importe),
-              0,
-            )
-          );
+      const { productos, ...datosCabecera } = updateFacturaDto;
+
+      Object.assign(factura, datosCabecera);
+      const detalleRepo = manager.getRepository(FacturaDetalle);
+
+      if (productos && productos.length > 0) {
+        await detalleRepo.delete({ facturaId: id });
+
+        const detallesData = factura.ventaId
+          ? await this.calcularDetallesDesdeVenta(factura.ventaId, manager)
+          : await this.calcularDetallesFromUpdate(productos);
+
+        for (const det of detallesData) {
+          const detalle = detalleRepo.create({
+            ...det,
+            facturaId: factura.id,
+          } as Partial<FacturaDetalle>);
+          await detalleRepo.save(detalle);
         }
-        return sum;
-      }, 0);
 
-      factura.subtotal = subtotal;
-      factura.descuentoTotal = descuentoTotal;
-      factura.totalImpuestosTrasladados = totalImpuestos;
-      factura.total = subtotal - descuentoTotal + totalImpuestos;
-    }
+        const detalles = await detalleRepo.find({
+          where: { facturaId: id },
+        });
 
-    return this.facturaRepository.save(factura);
+        const subtotal = detalles.reduce(
+          (sum, d) => sum + Number(d.importeBruto),
+          0,
+        );
+        const descuentoTotal = detalles.reduce(
+          (sum, d) => sum + Number(d.descuento),
+          0,
+        );
+        const totalImpuestos = detalles.reduce((sum, d) => {
+          if (d.impuestos) {
+            return (
+              sum +
+              (d.impuestos as ImpuestosLinea[]).reduce(
+                (impSum: number, imp: ImpuestosLinea) =>
+                  impSum + Number(imp.importe),
+                0,
+              )
+            );
+          }
+          return sum;
+        }, 0);
+
+        factura.subtotal = subtotal;
+        factura.descuentoTotal = descuentoTotal;
+        factura.totalImpuestosTrasladados = totalImpuestos;
+        factura.total = subtotal - descuentoTotal + totalImpuestos;
+      }
+
+      return manager.save(factura);
+    });
   }
 
   private async calcularDetallesFromUpdate(
@@ -782,6 +850,41 @@ export class FacturasService {
     }
 
     return nombreCompleto || fiscal || empresa || cliente.nombre;
+  }
+
+  private async getDatosFiscalesFaltantes(
+    manager: EntityManager,
+    cliente: Cliente,
+  ): Promise<string[]> {
+    const rows = await manager.query(
+      `SELECT fc.rfc,
+              fc.razon_social AS "razonSocial",
+              rf.code AS "regimenCode",
+              d.codigo_postal AS "codigoPostal"
+       FROM facturacion_cliente fc
+       LEFT JOIN regimen_fiscal rf ON rf.id = fc.regimen_fiscal_id
+       LEFT JOIN domicilios d ON d.cliente_id = fc.cliente_id
+       WHERE fc.cliente_id = $1
+       LIMIT 1`,
+      [cliente.id],
+    );
+
+    if (rows.length === 0) {
+      return ['RFC', 'régimen fiscal', 'código postal'];
+    }
+
+    const row = rows[0];
+    const razonSocial = this.resolverNombreFiscal(
+      cliente,
+      row.rfc,
+      row.razonSocial,
+    );
+    const faltantes: string[] = [];
+    if (!row.rfc) faltantes.push('RFC');
+    if (!razonSocial) faltantes.push('nombre fiscal');
+    if (!row.regimenCode) faltantes.push('régimen fiscal');
+    if (!row.codigoPostal) faltantes.push('código postal');
+    return faltantes;
   }
 
   private async getReceptorFiscal(cliente: Cliente): Promise<{

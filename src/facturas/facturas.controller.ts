@@ -12,6 +12,7 @@ import {
   HttpStatus,
   UseGuards,
   Res,
+  Request,
 } from '@nestjs/common';
 import { FacturasService } from './facturas.service';
 import { CreateFacturaDto } from './dto/create-factura.dto';
@@ -29,8 +30,11 @@ export class FacturasController {
   constructor(private readonly facturasService: FacturasService) {}
 
   @Post()
-  create(@Body() createFacturaDto: CreateFacturaDto) {
-    return this.facturasService.create(createFacturaDto);
+  create(
+    @Body() createFacturaDto: CreateFacturaDto,
+    @Request() req: { user?: { id?: string } },
+  ) {
+    return this.facturasService.create(createFacturaDto, req.user?.id);
   }
 
   @Get()

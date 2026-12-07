@@ -12,6 +12,7 @@ describe('AuthController', () => {
     validateUser: jest.Mock;
     login: jest.Mock;
     refreshToken: jest.Mock;
+    logout: jest.Mock;
   };
   let authThrottle: {
     assertLoginAllowed: jest.Mock;
@@ -39,6 +40,7 @@ describe('AuthController', () => {
       validateUser: jest.fn(),
       login: jest.fn(),
       refreshToken: jest.fn(),
+      logout: jest.fn().mockResolvedValue(undefined),
     };
     authThrottle = {
       assertLoginAllowed: jest.fn().mockResolvedValue(undefined),
@@ -110,6 +112,12 @@ describe('AuthController', () => {
       '127.0.0.1',
     );
     expect(authThrottle.clearLoginFailures).not.toHaveBeenCalled();
+  });
+
+  it('revoca la sesión en logout', async () => {
+    await controller.logout({ refresh_token: 'refresh-token' });
+
+    expect(authService.logout).toHaveBeenCalledWith('refresh-token');
   });
 
   it('registra el fallo de refresh y conserva el error original', async () => {

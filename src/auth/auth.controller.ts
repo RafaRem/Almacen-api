@@ -1,7 +1,9 @@
 import {
-  Controller,
-  Post,
   Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Post,
   Request,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -33,7 +35,7 @@ export class AuthController {
     }
 
     await this.authThrottle.clearLoginFailures(body.emailOrUsername);
-    return this.authService.login(user);
+    return this.authService.login(user, this.getSessionContext(req));
   }
 
   @Post('refresh')
@@ -42,15 +44,31 @@ export class AuthController {
     await this.authThrottle.assertRefreshAllowed(ip);
 
     try {
-      return await this.authService.refreshToken(dto.refresh_token);
+      return await this.authService.refreshToken(
+        dto.refresh_token,
+        this.getSessionContext(req),
+      );
     } catch (error) {
       await this.authThrottle.recordRefreshFailure(ip);
       throw error;
     }
   }
 
+  @Post('logout')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async logout(@Body() dto: RefreshTokenDto): Promise<void> {
+    await this.authService.logout(dto.refresh_token);
+  }
+
   private getClientIp(req: any): string | undefined {
     return req?.ip || req?.socket?.remoteAddress || undefined;
+  }
+
+  private getSessionContext(req: any) {
+    return {
+      ip: this.getClientIp(req),
+      userAgent: req?.headers?.['user-agent'],
+    };
   }
 
   // @Post('test-create-user')

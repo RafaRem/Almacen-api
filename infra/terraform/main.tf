@@ -393,6 +393,16 @@ resource "azurerm_container_app" "api" {
       }
 
       env {
+        name  = "JWT_ACCESS_EXPIRES_IN"
+        value = "15m"
+      }
+
+      env {
+        name  = "REFRESH_TOKEN_TTL_DAYS"
+        value = "7"
+      }
+
+      env {
         name  = "REDIS_HOST"
         value = var.redis_host
       }

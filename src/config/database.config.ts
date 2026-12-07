@@ -1,6 +1,7 @@
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { User } from '../users/entities/user.entity';
+import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { Laboratorio } from '../laboratorios/entities/laboratorio.entity';
 import { Lote } from '../lotes/entities/lote.entity';
 import { Producto } from '../productos/entities/producto.entity';
@@ -46,6 +47,7 @@ import { CorteCajaVenta } from '../corte-caja/entities/corte-caja-venta.entity';
 
 export const databaseEntities = [
   User,
+  RefreshToken,
   UserPermission,
   Laboratorio,
   Lote,

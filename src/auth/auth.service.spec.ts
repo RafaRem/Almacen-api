@@ -1,10 +1,12 @@
 import { UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
 import * as bcrypt from 'bcrypt';
 import { User, UserStatusId, UserTipo } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { AuthService } from './auth.service';
+import { RefreshTokensService } from './services/refresh-tokens.service';
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -16,6 +18,14 @@ describe('AuthService', () => {
   let jwtService: {
     signAsync: jest.Mock;
     verify: jest.Mock;
+  };
+  let refreshTokensService: {
+    createSession: jest.Mock;
+    rotate: jest.Mock;
+    revokeSession: jest.Mock;
+  };
+  let configService: {
+    get: jest.Mock;
   };
 
   const baseUser: User = {
@@ -39,8 +49,21 @@ describe('AuthService', () => {
       findOne: jest.fn(),
     };
     jwtService = {
-      signAsync: jest.fn().mockResolvedValue('signed-token'),
+      signAsync: jest.fn().mockResolvedValue('signed-access-token'),
       verify: jest.fn(),
+    };
+    refreshTokensService = {
+      createSession: jest.fn().mockResolvedValue({
+        refreshToken: 'opaque-refresh-token',
+        familyId: 'family-1',
+      }),
+      rotate: jest.fn(),
+      revokeSession: jest.fn().mockResolvedValue(undefined),
+    };
+    configService = {
+      get: jest.fn((key: string, fallback?: unknown) =>
+        key === 'JWT_ACCESS_EXPIRES_IN' ? '15m' : fallback,
+      ),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -48,6 +71,8 @@ describe('AuthService', () => {
         AuthService,
         { provide: UsersService, useValue: usersService },
         { provide: JwtService, useValue: jwtService },
+        { provide: RefreshTokensService, useValue: refreshTokensService },
+        { provide: ConfigService, useValue: configService },
       ],
     }).compile();
 
@@ -108,7 +133,7 @@ describe('AuthService', () => {
     ).resolves.toBeNull();
   });
 
-  it('creates a signed login response with the token version', async () => {
+  it('creates a session and signs a 15-minute access token', async () => {
     const user = {
       id: baseUser.id,
       name: baseUser.name,
@@ -121,13 +146,12 @@ describe('AuthService', () => {
       createdAt: baseUser.createdAt,
       updatedAt: baseUser.updatedAt,
     };
-    jwtService.signAsync
-      .mockResolvedValueOnce('signed-access-token')
-      .mockResolvedValueOnce('signed-refresh-token');
 
-    await expect(service.login(user)).resolves.toEqual({
+    await expect(
+      service.login(user, { ip: '127.0.0.1', userAgent: 'test-agent' }),
+    ).resolves.toEqual({
       access_token: 'signed-access-token',
-      refresh_token: 'signed-refresh-token',
+      refresh_token: 'opaque-refresh-token',
       user: {
         id: baseUser.id,
         name: baseUser.name,
@@ -136,8 +160,12 @@ describe('AuthService', () => {
         tipo: baseUser.tipo,
       },
     });
-    expect(jwtService.signAsync).toHaveBeenNthCalledWith(
-      1,
+
+    expect(refreshTokensService.createSession).toHaveBeenCalledWith(user, {
+      ip: '127.0.0.1',
+      userAgent: 'test-agent',
+    });
+    expect(jwtService.signAsync).toHaveBeenCalledWith(
       {
         email: baseUser.email,
         sub: baseUser.id,
@@ -145,35 +173,28 @@ describe('AuthService', () => {
         ver: 3,
         type: 'access',
       },
-      { expiresIn: '2h' },
-    );
-    expect(jwtService.signAsync).toHaveBeenNthCalledWith(
-      2,
-      {
-        email: baseUser.email,
-        sub: baseUser.id,
-        tipo: baseUser.tipo,
-        ver: 3,
-        type: 'refresh',
-      },
-      { expiresIn: '7d' },
+      { expiresIn: '15m' },
     );
   });
 
-  it('renueva el access token cuando la versión coincide', async () => {
-    jwtService.verify.mockReturnValue({
-      type: 'refresh',
-      sub: baseUser.id,
-      ver: 2,
-    });
-    usersService.findOne.mockResolvedValue({
-      ...baseUser,
-      tokenVersion: 2,
+  it('rota el refresh token y firma un nuevo access', async () => {
+    refreshTokensService.rotate.mockResolvedValue({
+      user: { ...baseUser, tokenVersion: 2 },
+      refreshToken: 'new-opaque-refresh-token',
+      familyId: 'family-1',
     });
 
-    await expect(service.refreshToken('refresh-token')).resolves.toEqual({
-      access_token: 'signed-token',
+    await expect(
+      service.refreshToken('old-refresh-token', { ip: '10.0.0.2' }),
+    ).resolves.toEqual({
+      access_token: 'signed-access-token',
+      refresh_token: 'new-opaque-refresh-token',
     });
+
+    expect(refreshTokensService.rotate).toHaveBeenCalledWith(
+      'old-refresh-token',
+      { ip: '10.0.0.2' },
+    );
     expect(jwtService.signAsync).toHaveBeenCalledWith(
       {
         email: baseUser.email,
@@ -182,32 +203,34 @@ describe('AuthService', () => {
         ver: 2,
         type: 'access',
       },
-      { expiresIn: '2h' },
+      { expiresIn: '15m' },
     );
   });
 
-  it('rechaza refresh de un usuario inactivo o revocado', async () => {
-    jwtService.verify.mockReturnValue({
-      type: 'refresh',
-      sub: baseUser.id,
-      ver: 0,
-    });
-    usersService.findOne.mockResolvedValue({
-      ...baseUser,
-      statusId: UserStatusId.INACTIVE,
-    });
+  it('convierte errores inesperados de rotación en 401', async () => {
+    refreshTokensService.rotate.mockRejectedValue(new Error('database down'));
 
     await expect(service.refreshToken('refresh-token')).rejects.toThrow(
       UnauthorizedException,
     );
+  });
 
-    usersService.findOne.mockResolvedValue({
-      ...baseUser,
-      tokenVersion: 1,
-    });
+  it('conserva el error de autenticación de la rotación', async () => {
+    refreshTokensService.rotate.mockRejectedValue(
+      new UnauthorizedException('Session has been revoked'),
+    );
 
     await expect(service.refreshToken('refresh-token')).rejects.toThrow(
       'Session has been revoked',
+    );
+  });
+
+  it('revoca la sesión al hacer logout', async () => {
+    await service.logout('refresh-token');
+
+    expect(refreshTokensService.revokeSession).toHaveBeenCalledWith(
+      'refresh-token',
+      'logout',
     );
   });
 });

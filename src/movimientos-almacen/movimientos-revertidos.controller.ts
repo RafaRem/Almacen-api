@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { AdminGuard } from '../common/guards/admin.guard';
 import { RequireAnyPermission } from '../common/decorators/require-permission.decorator';
 import { UserModule } from '../common/enums/user-module.enum';
 import { MovimientosRevertidosService } from './movimientos-revertidos.service';
@@ -72,6 +73,7 @@ export class MovimientosRevertidosController {
   }
 
   @Post('revertir/:movimientoId')
+  @UseGuards(AdminGuard)
   async revertirMovimiento(
     @Param('movimientoId') movimientoId: string,
     @Body() body: { motivo: string; revertirSubsecuentes?: boolean },
@@ -95,12 +97,14 @@ export class MovimientosRevertidosController {
   }
 
   @Post('config-reversion')
+  @UseGuards(AdminGuard)
   async updateConfig(@Body() config: any, @Req() req: any) {
     const adminUserId = req.user?.id || req.user?.sub || 'SYSTEM';
     return this.revertidosService.updateConfig(config, adminUserId);
   }
 
   @Post('inicializar-config')
+  @UseGuards(AdminGuard)
   async inicializarConfiguraciones() {
     await this.revertidosService.inicializarConfiguraciones();
     return { message: 'Configuraciones inicializadas' };

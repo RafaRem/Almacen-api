@@ -930,9 +930,10 @@ export class VentasService {
     const total = parseInt(countResult[0]?.total || '0', 10);
 
     const ventaIds = rows.map((r: any) => r.id);
+    const incluirUtilidad = !usuario || usuario.tipo === 'admin';
     let utilidadMap: Map<string, { utilidad: number; utilidadBruta: number }> =
       new Map();
-    if (ventaIds.length > 0) {
+    if (incluirUtilidad && ventaIds.length > 0) {
       const ventas = await this.ventasRepository
         .createQueryBuilder('venta')
         .leftJoinAndSelect('venta.detalles', 'detalle')
@@ -990,8 +991,12 @@ export class VentasService {
       isLiquidated: r.cuenta_id
         ? parseInt(r.cuenta_status, 10) === StatusCuentaCobrar.PAGADA
         : r.metodopago !== MetodoPago.CREDITO,
-      utilidad: utilidadMap.get(r.id)?.utilidad ?? null,
-      utilidadBruta: utilidadMap.get(r.id)?.utilidadBruta ?? null,
+      ...(incluirUtilidad
+        ? {
+            utilidad: utilidadMap.get(r.id)?.utilidad ?? null,
+            utilidadBruta: utilidadMap.get(r.id)?.utilidadBruta ?? null,
+          }
+        : {}),
     }));
 
     return { data, total };
@@ -1077,9 +1082,10 @@ export class VentasService {
       return sum;
     }, 0);
 
-    const utilidadVentas = await this.getUtilidadVentas(
-      rows.map((r: any) => r.id),
-    );
+    const incluirUtilidad = !usuario || usuario.tipo === 'admin';
+    const utilidadVentas = incluirUtilidad
+      ? await this.getUtilidadVentas(rows.map((r: any) => r.id))
+      : 0;
 
     return {
       montoTotal: Math.round(montoTotal * 100) / 100,
@@ -1190,6 +1196,7 @@ export class VentasService {
       });
     }
 
+    const incluirUtilidad = !usuario || usuario.tipo === 'admin';
     let utilidadTotal = 0;
     let utilidadBrutaTotal = 0;
 
@@ -1213,8 +1220,12 @@ export class VentasService {
         descuentoLinea,
         subtotal: Number(d.subtotal) || 0,
         importeBruto: Number(d.importeBruto) || 0,
-        utilidadBruta: Number(utilidadBruta.toFixed(2)),
-        utilidadLinea: Number(utilidadLinea.toFixed(2)),
+        ...(incluirUtilidad
+          ? {
+              utilidadBruta: Number(utilidadBruta.toFixed(2)),
+              utilidadLinea: Number(utilidadLinea.toFixed(2)),
+            }
+          : {}),
       };
     });
 
@@ -1239,8 +1250,10 @@ export class VentasService {
       pagos: pagosConvertidos,
       descuentos: descuentosConvertidos,
     };
-    result.utilidadTotal = Number(utilidadTotal.toFixed(2));
-    result.utilidadBrutaTotal = Number(utilidadBrutaTotal.toFixed(2));
+    if (incluirUtilidad) {
+      result.utilidadTotal = Number(utilidadTotal.toFixed(2));
+      result.utilidadBrutaTotal = Number(utilidadBrutaTotal.toFixed(2));
+    }
     return result;
   }
 

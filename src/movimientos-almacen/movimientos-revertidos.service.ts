@@ -22,6 +22,11 @@ import { InventarioAlmacen } from '../inventario-almacen/entities/inventario-alm
 import { ConfiguracionSistema } from '../configuracion/entities/configuracion-sistema.entity';
 import { SYSTEM_USER_ID, TipoMovimiento } from '../common/constants';
 
+const MOVIMIENTOS_NO_REVERSIBLES = new Set<string>([
+  TipoMovimiento.VENTA,
+  TipoMovimiento.ENTRADA_REVERSION,
+]);
+
 @Injectable()
 export class MovimientosRevertidosService {
   constructor(
@@ -305,6 +310,18 @@ export class MovimientosRevertidosService {
       };
     }
 
+    if (this.esMovimientoNoReversible(movimientoOriginal.tipoMovimiento)) {
+      return {
+        movimientoOriginal,
+        movimientosSubsecuentes: [],
+        acciones: [],
+        stockImpact: [],
+        puedeRevertir: false,
+        motivoBloqueo:
+          'Las ventas y sus reversiones se gestionan desde cancelación de venta',
+      };
+    }
+
     const movimientosSubsecuentes = await this.movimientoRepository.find({
       where: [
         {
@@ -344,6 +361,17 @@ export class MovimientosRevertidosService {
         stockInventarioDestino?.cantidadActual || 0,
       );
       const cantidad = Number(movimientoOriginal.cantidad);
+
+      if (stockDestinoAntes < cantidad) {
+        return {
+          movimientoOriginal,
+          movimientosSubsecuentes: [],
+          acciones: [],
+          stockImpact: [],
+          puedeRevertir: false,
+          motivoBloqueo: `Stock insuficiente en el almacén destino: disponible ${stockDestinoAntes}, requerido ${cantidad}`,
+        };
+      }
 
       acciones.push({
         tipo: 'RESTORE_STOCK',
@@ -438,6 +466,12 @@ export class MovimientosRevertidosService {
         throw new BadRequestException('Este movimiento ya fue revertido');
       }
 
+      if (this.esMovimientoNoReversible(movimientoOriginal.tipoMovimiento)) {
+        throw new BadRequestException(
+          'Las ventas y sus reversiones se gestionan desde cancelación de venta',
+        );
+      }
+
       if (revertirSubsecuentes) {
         const subsecuentes = await manager.find(MovimientoAlmacen, {
           where: {
@@ -496,13 +530,21 @@ export class MovimientosRevertidosService {
           },
         });
 
-        if (inventarioDestino) {
-          inventarioDestino.cantidadActual =
-            Number(inventarioDestino.cantidadActual) -
-            Number(movimientoOriginal.cantidad);
-          inventarioDestino.ultimoMovimientoId = savedInverso.id;
-          await manager.save(inventarioDestino);
+        if (
+          !inventarioDestino ||
+          Number(inventarioDestino.cantidadActual) <
+            Number(movimientoOriginal.cantidad)
+        ) {
+          throw new BadRequestException(
+            `Stock insuficiente en el almacén destino para revertir ${movimientoOriginal.cantidad} piezas`,
+          );
         }
+
+        inventarioDestino.cantidadActual =
+          Number(inventarioDestino.cantidadActual) -
+          Number(movimientoOriginal.cantidad);
+        inventarioDestino.ultimoMovimientoId = savedInverso.id;
+        await manager.save(inventarioDestino);
       }
 
       movimientoOriginal.revertido = true;
@@ -533,6 +575,10 @@ export class MovimientosRevertidosService {
         movimientosAfectados: [movimientoId],
       };
     });
+  }
+
+  private esMovimientoNoReversible(tipo?: string): boolean {
+    return Boolean(tipo && MOVIMIENTOS_NO_REVERSIBLES.has(tipo));
   }
 
   async getConfig(): Promise<{

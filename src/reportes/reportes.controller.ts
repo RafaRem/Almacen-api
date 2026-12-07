@@ -28,19 +28,26 @@ export class ReportesController {
     return req?.user?.tipo === 'admin' ? undefined : req?.user?.id;
   }
 
+  private puedeVerUtilidad(req: any): boolean {
+    return req?.user?.tipo === 'admin';
+  }
+
   @Get('ventas-por-cliente')
-  getVentasPorCliente(
+  async getVentasPorCliente(
     @Query('clienteNombre') clienteNombre: string,
     @Query('fechaFrom') fechaFrom: string,
     @Query('fechaTo') fechaTo: string,
     @Request() req: any,
   ) {
-    return this.reportesService.getVentasPorCliente({
+    const data = await this.reportesService.getVentasPorCliente({
       clienteNombre,
       fechaFrom,
       fechaTo,
       usuarioId: this.getUsuarioId(req),
     });
+    return this.puedeVerUtilidad(req)
+      ? data
+      : data.map(({ utilidad, utilidadBruta, ...rest }) => rest);
   }
 
   @Get('ventas-mensuales')
@@ -93,18 +100,25 @@ export class ReportesController {
   }
 
   @Get('kardex-inventario/detalle/:productoId')
-  getKardexDetalleProducto(
+  async getKardexDetalleProducto(
     @Param('productoId') productoId: string,
     @Query('fechaFrom') fechaFrom: string,
     @Query('fechaTo') fechaTo: string,
     @Request() req: any,
   ) {
-    return this.reportesService.getKardexDetalleProducto(
+    const data = await this.reportesService.getKardexDetalleProducto(
       productoId,
       fechaFrom,
       fechaTo,
       this.getUsuarioId(req),
     );
+    if (!data || this.puedeVerUtilidad(req)) return data;
+    return {
+      ...data,
+      trazabilidad: (data.trazabilidad || []).map(
+        ({ utilidad, utilidadBruta, ...rest }: any) => rest,
+      ),
+    };
   }
 
   @Get('proximos-caducar')

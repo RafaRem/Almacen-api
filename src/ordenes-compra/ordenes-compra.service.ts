@@ -22,7 +22,9 @@ import { DetalleLote } from '../detalle-lote/entities/detalle-lote.entity';
 import { LotePrecio } from '../precios-lote/entities/lote-precio.entity';
 import { Producto } from '../productos/entities/producto.entity';
 import { ProductoPresentacion } from '../productos/entities/producto-presentacion.entity';
+import { PresentacionesService } from '../productos/presentaciones.service';
 import { PresentacionTipo } from '../common/enums/presentacion-tipo.enum';
+import { EmpaqueEstado } from '../common/enums/empaque-estado.enum';
 import { Proveedor } from '../proveedores/entities/proveedor.entity';
 import { AlmacenTipo } from '../common/enums/almacen-tipo.enum';
 import { TipoMovimiento, OrigenOperacion } from '../common/constants';
@@ -48,6 +50,7 @@ export class OrdenesCompraService {
     private presentacionRepository: Repository<ProductoPresentacion>,
     @InjectEntityManager()
     private entityManager: EntityManager,
+    private readonly presentacionesService: PresentacionesService,
   ) {}
 
   private async generarFolio(): Promise<string> {
@@ -795,6 +798,7 @@ export class OrdenesCompraService {
         }
 
         const factorUnidades = Number(detalle.factorUnidades) || 1;
+        const esCaja = factorUnidades > 1;
         const cantidadRecibidaBase =
           Number(detalleRecibido.cantidadRecibida) * factorUnidades;
         const nuevaRecibida =
@@ -802,6 +806,27 @@ export class OrdenesCompraService {
         if (nuevaRecibida > Number(detalle.cantidad)) {
           throw new BadRequestException(
             `Cantidad recibida (${nuevaRecibida}) excede la cantidad ordenada (${detalle.cantidad}) para el producto ${producto.nombre}`,
+          );
+        }
+
+        if (esCaja) {
+          await this.presentacionesService.validarRecepcionCaja(
+            producto,
+            factorUnidades,
+            manager,
+            { confirmarSoloPieza: Boolean(recibirDto.confirmarCambioEmpaque) },
+          );
+
+          if (producto.empaqueEstado !== EmpaqueEstado.CONVERTIDO) {
+            producto.piezasPorCajaDefault = factorUnidades;
+            producto.empaqueEstado = EmpaqueEstado.CONVERTIDO;
+            producto.claveUnidad = 'H87';
+            await manager.save(Producto, producto);
+          }
+          await this.presentacionesService.ensurePresentations(
+            producto.id,
+            factorUnidades,
+            manager,
           );
         }
 
@@ -817,19 +842,27 @@ export class OrdenesCompraService {
           }
           if (detalleRecibido.fechaCaducidad) {
             lote.fechaCaducidad = new Date(detalleRecibido.fechaCaducidad);
-            lote = await manager.save(Lote, lote);
           }
+          if (esCaja) {
+            lote.piezasPorCaja = factorUnidades;
+            lote.empaqueConvertido = true;
+          } else {
+            if (Number(lote.piezasPorCaja) > 1) {
+              throw new BadRequestException(
+                `El lote ${lote.numeroLote} ya está configurado como caja; usa otro lote para recibir piezas`,
+              );
+            }
+            lote.piezasPorCaja = 1;
+            lote.empaqueConvertido = true;
+          }
+          lote = await manager.save(Lote, lote);
         } else {
           lote = manager.create(Lote, {
             numeroLote: detalleRecibido.numeroLote,
             fechaCaducidad: new Date(detalleRecibido.fechaCaducidad),
             laboratorioId: producto.laboratorioId,
-            piezasPorCaja:
-              factorUnidades > 1
-                ? factorUnidades
-                : producto.piezasPorCajaDefault,
-            empaqueConvertido:
-              factorUnidades > 1 || producto.empaqueEstado === 'CONVERTIDO',
+            piezasPorCaja: esCaja ? factorUnidades : 1,
+            empaqueConvertido: true,
             statusId: 1,
           });
           lote = await manager.save(Lote, lote);
@@ -898,7 +931,9 @@ export class OrdenesCompraService {
           almacenDestino: AlmacenTipo.VENTAS,
           cantidad: cantidadBase,
           userId,
-          observaciones: `Recepción OC ${orden.folio}`,
+          observaciones: esCaja
+            ? `Recepción OC ${orden.folio}: ${detalleRecibido.cantidadRecibida} × ${factorUnidades} = ${cantidadBase} piezas`
+            : `Recepción OC ${orden.folio}: ${cantidadBase} piezas`,
           tipoMovimiento: TipoMovimiento.ENTRADA_BODEGA,
           origenOperacion: OrigenOperacion.API,
         });

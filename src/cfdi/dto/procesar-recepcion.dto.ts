@@ -181,4 +181,8 @@ export class RecepcionConfirmadaDto {
   @IsString()
   @IsOptional()
   ordenCompraId?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  confirmarCambioEmpaque?: boolean;
 }

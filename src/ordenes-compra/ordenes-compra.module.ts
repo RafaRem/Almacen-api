@@ -9,9 +9,11 @@ import { InventarioAlmacen } from '../inventario-almacen/entities/inventario-alm
 import { MovimientoAlmacen } from '../movimientos-almacen/entities/movimiento-almacen.entity';
 import { Producto } from '../productos/entities/producto.entity';
 import { ProductoPresentacion } from '../productos/entities/producto-presentacion.entity';
+import { ProductosModule } from '../productos/productos.module';
 
 @Module({
   imports: [
+    ProductosModule,
     TypeOrmModule.forFeature([
       OrdenCompra,
       DetalleOrdenCompra,

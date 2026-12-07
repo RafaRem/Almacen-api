@@ -15,6 +15,9 @@ import { MovimientoAlmacen } from '../movimientos-almacen/entities/movimiento-al
 import { Producto } from '../productos/entities/producto.entity';
 import { ProductoPresentacion } from '../productos/entities/producto-presentacion.entity';
 import { Proveedor } from '../proveedores/entities/proveedor.entity';
+import { AlmacenTipo } from '../common/enums/almacen-tipo.enum';
+import { EmpaqueEstado } from '../common/enums/empaque-estado.enum';
+import { PresentacionesService } from '../productos/presentaciones.service';
 
 describe('OrdenesCompraService', () => {
   let service: OrdenesCompraService;
@@ -25,6 +28,10 @@ describe('OrdenesCompraService', () => {
   let movimientoRepository: MockRepository<MovimientoAlmacen>;
   let productoRepository: MockRepository<Producto>;
   let presentacionRepository: MockRepository<ProductoPresentacion>;
+  let presentacionesService: {
+    validarRecepcionCaja: jest.Mock;
+    ensurePresentations: jest.Mock;
+  };
   let mockEntityManager: any;
 
   const producto: Producto = {
@@ -113,6 +120,13 @@ describe('OrdenesCompraService', () => {
           useValue: createMockRepository<ProductoPresentacion>(),
         },
         {
+          provide: PresentacionesService,
+          useValue: {
+            validarRecepcionCaja: jest.fn().mockResolvedValue(undefined),
+            ensurePresentations: jest.fn().mockResolvedValue([]),
+          },
+        },
+        {
           provide: getEntityManagerToken(),
           useValue: {
             transaction: jest.fn((cb) =>
@@ -139,6 +153,7 @@ describe('OrdenesCompraService', () => {
     presentacionRepository = module.get(
       getRepositoryToken(ProductoPresentacion),
     );
+    presentacionesService = module.get(PresentacionesService);
     productoRepository.findOne = jest.fn().mockResolvedValue(producto);
     presentacionRepository.findOne = jest.fn().mockResolvedValue(null);
   });
@@ -535,7 +550,7 @@ describe('OrdenesCompraService', () => {
         .mockResolvedValue(ordenCaja);
       productoRepository.findOne = jest.fn().mockResolvedValue(producto);
 
-      const { txManager } = buildReceiveManager(ordenCaja, detalleCaja);
+      const { txManager, repo } = buildReceiveManager(ordenCaja, detalleCaja);
 
       await service.recibir(
         'oc-1',
@@ -554,12 +569,174 @@ describe('OrdenesCompraService', () => {
 
       expect(detalleCaja.cantidadRecibida).toBe(60);
       expect(txManager.save).toHaveBeenCalledWith(
+        Producto,
+        expect.objectContaining({
+          empaqueEstado: EmpaqueEstado.CONVERTIDO,
+          piezasPorCajaDefault: 12,
+        }),
+      );
+      expect(txManager.save).toHaveBeenCalledWith(
+        Lote,
+        expect.objectContaining({
+          piezasPorCaja: 12,
+          empaqueConvertido: true,
+        }),
+      );
+      expect(txManager.save).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
           cantidad: 60,
           tipoMovimiento: expect.any(String),
+          observaciones: expect.stringContaining('5 × 12 = 60 piezas'),
         }),
       );
+      expect(repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cantidad: 60,
+          almacenTipo: AlmacenTipo.VENTAS,
+        }),
+      );
+      expect(presentacionesService.validarRecepcionCaja).toHaveBeenCalledWith(
+        producto,
+        12,
+        expect.anything(),
+        { confirmarSoloPieza: false },
+      );
+      expect(presentacionesService.ensurePresentations).toHaveBeenCalledWith(
+        'prod-1',
+        12,
+        expect.anything(),
+      );
+      expect(txManager.save).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          almacenTipo: AlmacenTipo.VENTAS,
+        }),
+      );
+    });
+
+    it('pasa la confirmación de cambio de empaque a la validación de caja', async () => {
+      const detalleCaja = {
+        ...detalle,
+        cantidad: 60,
+        cantidadRecibida: 0,
+        factorUnidades: 12,
+      } as DetalleOrdenCompra;
+      const ordenCaja = {
+        ...orden,
+        status: 'PENDIENTE',
+        detalles: [detalleCaja],
+      };
+
+      ordenesRepository.findOne = jest
+        .fn()
+        .mockResolvedValueOnce(ordenCaja)
+        .mockResolvedValue(ordenCaja);
+      productoRepository.findOne = jest.fn().mockResolvedValue(producto);
+      buildReceiveManager(ordenCaja, detalleCaja);
+
+      await service.recibir(
+        'oc-1',
+        {
+          confirmarCambioEmpaque: true,
+          detalles: [
+            {
+              detalleId: 'det-1',
+              cantidadRecibida: 1,
+              numeroLote: 'L004',
+              fechaCaducidad: '2026-12-31',
+            },
+          ],
+        },
+        'user-1',
+      );
+
+      expect(presentacionesService.validarRecepcionCaja).toHaveBeenCalledWith(
+        producto,
+        12,
+        expect.anything(),
+        { confirmarSoloPieza: true },
+      );
+    });
+
+    it('rechaza la recepción de caja cuando falla la validación de empaque', async () => {
+      const detalleCaja = {
+        ...detalle,
+        cantidad: 60,
+        cantidadRecibida: 0,
+        factorUnidades: 12,
+      } as DetalleOrdenCompra;
+      const ordenCaja = {
+        ...orden,
+        status: 'PENDIENTE',
+        detalles: [detalleCaja],
+      };
+
+      ordenesRepository.findOne = jest.fn().mockResolvedValue(ordenCaja);
+      productoRepository.findOne = jest.fn().mockResolvedValue(producto);
+      presentacionesService.validarRecepcionCaja.mockRejectedValueOnce(
+        new BadRequestException('Producto pendiente con stock'),
+      );
+      buildReceiveManager(ordenCaja, detalleCaja);
+
+      await expect(
+        service.recibir(
+          'oc-1',
+          {
+            detalles: [
+              {
+                detalleId: 'det-1',
+                cantidadRecibida: 1,
+                numeroLote: 'L005',
+                fechaCaducidad: '2026-12-31',
+              },
+            ],
+          },
+          'user-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('rechaza recibir piezas en un lote configurado como caja', async () => {
+      const detallePieza = {
+        ...detalle,
+        cantidad: 5,
+        cantidadRecibida: 0,
+        factorUnidades: 1,
+      } as DetalleOrdenCompra;
+      const ordenPieza = {
+        ...orden,
+        status: 'PENDIENTE',
+        detalles: [detallePieza],
+      };
+
+      ordenesRepository.findOne = jest.fn().mockResolvedValue(ordenPieza);
+      productoRepository.findOne = jest.fn().mockResolvedValue(producto);
+      const { txManager } = buildReceiveManager(ordenPieza, detallePieza);
+      const baseFindOne = txManager.findOne.getMockImplementation();
+      txManager.findOne.mockImplementation((entity: unknown, ...args: any[]) => {
+        if (entity === Lote) {
+          return Promise.resolve({ ...lote, piezasPorCaja: 12 });
+        }
+        return baseFindOne(entity, ...args);
+      });
+
+      await expect(
+        service.recibir(
+          'oc-1',
+          {
+            detalles: [
+              {
+                detalleId: 'det-1',
+                cantidadRecibida: 1,
+                numeroLote: 'L001',
+                fechaCaducidad: '2026-12-31',
+              },
+            ],
+          },
+          'user-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('throws when order is already completed', async () => {

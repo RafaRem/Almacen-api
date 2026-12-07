@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -18,6 +19,10 @@ import { StatusId } from '../common/enums/status-id.enum';
 import { EmpaqueConvertirDto, EmpaquePreviewDto } from './dto/empaque.dto';
 
 const SYSTEM_USER_ID = 'SYSTEM';
+
+export interface ValidarRecepcionCajaOptions {
+  confirmarSoloPieza?: boolean;
+}
 
 export interface EmpaqueLotePreview {
   loteId: string;
@@ -59,6 +64,7 @@ export class PresentacionesService {
     producto: Producto,
     factor: number,
     manager: EntityManager,
+    options: ValidarRecepcionCajaOptions = {},
   ): Promise<void> {
     if (producto.empaqueEstado === EmpaqueEstado.CONVERTIDO) {
       const factorActual = Number(producto.piezasPorCajaDefault) || 0;
@@ -85,6 +91,15 @@ export class PresentacionesService {
       );
     }
     if (soloPieza) {
+      if (!options.confirmarSoloPieza) {
+        throw new ConflictException({
+          code: 'SOLO_PIEZA_REQUIERE_CONFIRMACION',
+          message: `El producto "${producto.nombre}" está configurado como SOLO PIEZA. Recibir cajas lo cambiará a CAJA y marcará sus lotes existentes como piezas. Confirma para continuar.`,
+          productoId: producto.id,
+          productoNombre: producto.nombre,
+          factor: Number(factor),
+        });
+      }
       await this.marcarLotesExistentesComoPieza(producto.id, manager);
     }
   }

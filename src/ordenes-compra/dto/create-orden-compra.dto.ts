@@ -10,6 +10,7 @@ import {
   IsDateString,
   IsNumber,
   IsIn,
+  IsBoolean,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -78,4 +79,8 @@ export class RecibirOrdenCompraDto {
   @ValidateNested({ each: true })
   @Type(() => RecibirDetalleDto)
   detalles: RecibirDetalleDto[];
+
+  @IsOptional()
+  @IsBoolean()
+  confirmarCambioEmpaque?: boolean;
 }

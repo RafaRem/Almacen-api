@@ -91,7 +91,16 @@ export class CfdiController {
       );
     }
 
-    return this.csvService.procesarCsv(file, userId, productosFrontend);
+    const confirmarCambioEmpaque =
+      body?.confirmarCambioEmpaque === true ||
+      body?.confirmarCambioEmpaque === 'true';
+
+    return this.csvService.procesarCsv(
+      file,
+      userId,
+      productosFrontend,
+      confirmarCambioEmpaque,
+    );
   }
 
   @Post('recepcion')

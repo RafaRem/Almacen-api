@@ -1,4 +1,8 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
@@ -123,7 +127,53 @@ describe('PresentacionesService aliases', () => {
       ).resolves.toBeUndefined();
     });
 
-    it('permite recibir caja si el producto es solo pieza y conserva stock', async () => {
+    it('exige confirmación para recibir caja si el producto es solo pieza', async () => {
+      const inventarioRepo = {
+        count: jest.fn().mockResolvedValue(5),
+        find: jest.fn().mockResolvedValue([{ loteId: 'lote-1' }]),
+      };
+      const loteRepo = {
+        find: jest.fn().mockResolvedValue([
+          {
+            id: 'lote-1',
+            piezasPorCaja: null,
+            empaqueConvertido: false,
+          },
+        ]),
+      };
+      const manager = {
+        getRepository: jest.fn((entity: unknown) => {
+          if (entity === InventarioAlmacen) return inventarioRepo;
+          if (entity === Lote) return loteRepo;
+          return null;
+        }),
+        save: jest.fn((_entity: unknown, data: any) => Promise.resolve(data)),
+      } as any;
+
+      try {
+        await service.validarRecepcionCaja(
+          {
+            id: 'producto-1',
+            nombre: 'Producto solo pieza',
+            empaqueEstado: EmpaqueEstado.PENDIENTE_FACTOR,
+            piezasPorCajaDefault: 1,
+            claveUnidad: 'H87',
+          } as any,
+          12,
+          manager,
+        );
+        throw new Error('Se esperaba ConflictException');
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as ConflictException).getResponse()).toMatchObject({
+          code: 'SOLO_PIEZA_REQUIERE_CONFIRMACION',
+          productoId: 'producto-1',
+          factor: 12,
+        });
+      }
+    });
+
+    it('permite recibir caja si el producto es solo pieza y se confirma el cambio', async () => {
       const inventarioRepo = {
         count: jest.fn().mockResolvedValue(5),
         find: jest.fn().mockResolvedValue([{ loteId: 'lote-1' }]),
@@ -157,6 +207,7 @@ describe('PresentacionesService aliases', () => {
           } as any,
           12,
           manager,
+          { confirmarSoloPieza: true },
         ),
       ).resolves.toBeUndefined();
 

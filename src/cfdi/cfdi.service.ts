@@ -138,6 +138,7 @@ export class CfdiService {
           recepcion.id,
           manager,
           cfdiData,
+          dto.confirmarCambioEmpaque,
         );
 
       let ordenCompraVinculada:
@@ -356,6 +357,7 @@ export class CfdiService {
     recepcionId: string,
     manager: EntityManager,
     cfdiData: { objetoImp?: string; [key: string]: any },
+    confirmarCambioEmpaque = false,
   ): Promise<{
     productosCreados: { nombre: string; codigoBarras: string }[];
     productosExistentes: { nombre: string; codigoBarras: string }[];
@@ -445,6 +447,7 @@ export class CfdiService {
             producto,
             factor,
             manager,
+            { confirmarSoloPieza: confirmarCambioEmpaque },
           );
         }
         // Actualizar impuestoAplicado en producto existente

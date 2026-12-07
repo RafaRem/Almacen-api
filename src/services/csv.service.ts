@@ -220,6 +220,7 @@ export class CsvService {
     file: any,
     userId: string,
     productosFrontend: any[] = [], // Opcional: datos del frontend (lote, caducidad, stock, etc.)
+    confirmarCambioEmpaque = false,
   ): Promise<CsvProcesamientoResultado> {
     const preview = await this.parseCsv(file);
 
@@ -383,6 +384,7 @@ export class CsvService {
               productoActual || producto,
               factor,
               manager,
+              { confirmarSoloPieza: confirmarCambioEmpaque },
             );
           }
           const updateData: Partial<Producto> = {

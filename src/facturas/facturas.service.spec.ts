@@ -133,6 +133,7 @@ describe('FacturasService create', () => {
         transaction: jest.fn(async (callback: any) => callback(manager)),
       },
       findOne: jest.fn(async () => ({ id: '44444444-4444-4444-8444-444444444444' })),
+      query: jest.fn(async () => [{ folio: 1 }]),
     };
 
     const service = new FacturasService(
@@ -209,6 +210,19 @@ describe('FacturasService create', () => {
     expect(venta.clienteId).toBe(clienteId);
     expect(venta.observaciones).toContain('Cliente asignado al facturar');
     expect(manager.save).toHaveBeenCalledWith(venta);
+  });
+
+  it('usa MAX(folio)+1 si la secuencia no existe', async () => {
+    const manager = crearManager(crearVenta({ clienteId }), crearCliente());
+    const { service, facturaRepository } = crearServicio(manager);
+    facturaRepository.query
+      .mockRejectedValueOnce(new Error('sequence missing'))
+      .mockResolvedValueOnce([{ folio: 3 }]);
+
+    await service.create(dto(), 'usuario-1');
+
+    const factura = manager.getRepository(Factura).create.mock.results[0].value;
+    expect(factura.folio).toBe(3);
   });
 
   it('permite facturar de nuevo si la factura anterior está cancelada', async () => {

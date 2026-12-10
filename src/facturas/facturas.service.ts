@@ -73,6 +73,8 @@ export class FacturasService {
       emisorRegimenFiscal,
     } = createFacturaDto;
 
+    const nuevoFolio = await this.getNextFacturaFolio();
+
     const factura = await this.facturaRepository.manager.transaction(
       async (manager) => {
         const venta = await manager.findOne(Venta, {
@@ -158,19 +160,6 @@ export class FacturasService {
         const observacionesFactura =
           [observaciones, notaFiscal].filter(Boolean).join('\n') || null;
 
-        let nuevoFolio: number;
-        try {
-          const result = await manager.query(
-            `SELECT nextval('facturas_folio_seq') AS folio`,
-          );
-          nuevoFolio = Number(result[0].folio);
-        } catch {
-          const result = await manager.query(
-            `SELECT COALESCE(MAX(folio), 0) + 1 AS folio FROM facturas`,
-          );
-          nuevoFolio = Number(result[0].folio);
-        }
-
         const detallesData = await this.calcularDetallesDesdeVenta(
           ventaId,
           manager,
@@ -251,6 +240,20 @@ export class FacturasService {
     );
 
     return this.findOne(factura.id);
+  }
+
+  private async getNextFacturaFolio(): Promise<number> {
+    try {
+      const result = await this.facturaRepository.query(
+        `SELECT nextval('facturas_folio_seq') AS folio`,
+      );
+      return Number(result[0].folio);
+    } catch {
+      const result = await this.facturaRepository.query(
+        `SELECT COALESCE(MAX(folio), 0) + 1 AS folio FROM facturas`,
+      );
+      return Number(result[0].folio);
+    }
   }
 
   private async calcularDetallesDesdeVenta(

@@ -19,7 +19,7 @@ export class PublicTicketLogoController {
       'Content-Disposition',
       `inline; filename="ticket-logo${path.extname(logo.filePath)}"`,
     );
-    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.setHeader('X-Content-Type-Options', 'nosniff');
 
     const fileStream = fs.createReadStream(logo.filePath);

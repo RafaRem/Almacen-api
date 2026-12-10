@@ -63,13 +63,23 @@ export class ConfiguracionService {
     valor: Record<string, any>,
     userId: string,
   ): Promise<ConfiguracionSistema | null> {
-    const config = await this.configuracionRepository.findOne({
+    let config = await this.configuracionRepository.findOne({
       where: { clave },
     });
-    if (!config) return null;
+
+    if (!config) {
+      config = this.configuracionRepository.create({
+        clave,
+        valor,
+        activo: true,
+        updatedBy: userId,
+      });
+      return this.configuracionRepository.save(config);
+    }
 
     config.valor = valor;
     config.updatedBy = userId;
+    config.activo = true;
     return this.configuracionRepository.save(config);
   }
 }

@@ -636,6 +636,41 @@ describe('VentasService', () => {
       expect(sql).not.toContain('OFFSET');
     });
 
+    it('filtra pendientes reales sin factura activa ni global', async () => {
+      mockFindAllQuery();
+      await service.findAll(0, 20, { facturaStatusId: '0' });
+      const [sql, params] = mockDataSource.query.mock.calls[0] as [
+        string,
+        unknown[],
+      ];
+      expect(sql).not.toContain('LEFT JOIN facturas');
+      expect(sql).toContain('NOT EXISTS');
+      expect(sql).toContain('f."statusId" IN (1, 2)');
+      expect(params).toEqual([]);
+    });
+
+    it('filtra canceladas actuales sin factura activa', async () => {
+      mockFindAllQuery();
+      await service.findAll(0, 20, { facturaStatusId: '3' });
+      const [sql] = mockDataSource.query.mock.calls[0] as [string, unknown[]];
+      expect(sql).not.toContain('LEFT JOIN facturas');
+      expect(sql).toContain('f."statusId" = 3');
+      expect(sql).toContain('NOT EXISTS');
+    });
+
+    it('filtra factura activa con EXISTS y parametriza el estado', async () => {
+      mockFindAllQuery();
+      await service.findAll(0, 20, { facturaStatusId: '2' });
+      const [sql, params] = mockDataSource.query.mock.calls[0] as [
+        string,
+        unknown[],
+      ];
+      expect(sql).not.toContain('LEFT JOIN facturas');
+      expect(sql).toContain('EXISTS');
+      expect(sql).toContain('f."statusId" = $1');
+      expect(params).toEqual([2]);
+    });
+
     it('should apply statusId filter as number', async () => {
       mockFindAllQuery();
       await service.findAll(0, 20, { statusId: '1' });

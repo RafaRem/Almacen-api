@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { FacturasService } from './facturas.service';
-import { Factura } from './entities/factura.entity';
+import { Factura, FacturaStatus } from './entities/factura.entity';
 import { FacturaDetalle } from './entities/factura-detalle.entity';
 import { Cliente } from '../clientes/entities/cliente.entity';
 import { Venta } from '../ventas/entities/venta.entity';
@@ -43,6 +43,7 @@ describe('FacturasService create', () => {
       regimenCode: '626',
       codigoPostal: '81248',
     },
+    facturaExistente: Partial<Factura> | null = null,
   ) {
     const facturaCreada = {
       id: '44444444-4444-4444-8444-444444444444',
@@ -56,9 +57,19 @@ describe('FacturasService create', () => {
     };
 
     const manager = {
-      findOne: jest.fn(async (entity: unknown) => {
+      findOne: jest.fn(async (entity: unknown, options?: any) => {
         if (entity === Venta) return venta;
-        if (entity === Factura) return null;
+        if (entity === Factura) {
+          if (!facturaExistente) return null;
+          const statusFilter = options?.where?.statusId;
+          const statuses = statusFilter?._value;
+          if (Array.isArray(statuses)) {
+            return statuses.includes(facturaExistente.statusId)
+              ? facturaExistente
+              : null;
+          }
+          return facturaExistente;
+        }
         return null;
       }),
       getRepository: jest.fn((entity: unknown) =>
@@ -198,6 +209,32 @@ describe('FacturasService create', () => {
     expect(venta.clienteId).toBe(clienteId);
     expect(venta.observaciones).toContain('Cliente asignado al facturar');
     expect(manager.save).toHaveBeenCalledWith(venta);
+  });
+
+  it('permite facturar de nuevo si la factura anterior está cancelada', async () => {
+    const manager = crearManager(
+      crearVenta({ clienteId }),
+      crearCliente(),
+      undefined,
+      { id: 'factura-cancelada', ventaId, statusId: FacturaStatus.CANCELADA },
+    );
+    const { service } = crearServicio(manager);
+
+    await expect(service.create(dto(), 'usuario-1')).resolves.toBeTruthy();
+  });
+
+  it('rechaza una nueva factura si ya existe una activa', async () => {
+    const manager = crearManager(
+      crearVenta({ clienteId }),
+      crearCliente(),
+      undefined,
+      { id: 'factura-timbrada', ventaId, statusId: FacturaStatus.TIMBRADA },
+    );
+    const { service } = crearServicio(manager);
+
+    await expect(service.create(dto(), 'usuario-1')).rejects.toThrow(
+      'ya tiene una factura asociada',
+    );
   });
 
   it('deja nota fiscal cuando el cliente no tiene datos completos', async () => {

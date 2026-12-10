@@ -813,9 +813,6 @@ export class VentasService {
       filters?.facturaStatusId !== undefined &&
       filters?.facturaStatusId !== null &&
       String(filters.facturaStatusId).trim() !== '';
-    const facturaJoin = filtrarPorFactura
-      ? 'LEFT JOIN facturas f ON f.ventaid = v.id'
-      : '';
     const globalJoin = `LEFT JOIN (
         SELECT DISTINCT ON (d.venta_id)
                d.venta_id, g.id, g.estado, g.serie, g.folio
@@ -825,8 +822,18 @@ export class VentasService {
           AND g.estado IN ('BORRADOR', 'TIMBRADA')
         ORDER BY d.venta_id, g.created_at DESC
       ) fg ON fg.venta_id = v.id`;
+    const sinFacturaActiva = `NOT EXISTS (
+      SELECT 1 FROM facturas f
+      WHERE f.ventaid = v.id AND f."statusId" IN (1, 2)
+    )`;
+    const sinGlobalActiva = `NOT EXISTS (
+      SELECT 1 FROM factura_global_detalle d
+      JOIN factura_global g ON g.id = d.factura_global_id
+      WHERE d.venta_id = v.id AND d.activo = true
+        AND g.estado IN ('BORRADOR', 'TIMBRADA')
+    )`;
 
-    let countSql = `SELECT COUNT(*) as total FROM ventas v ${globalJoin} ${facturaJoin} WHERE 1=1`;
+    let countSql = `SELECT COUNT(*) as total FROM ventas v ${globalJoin} WHERE 1=1`;
     let sql = `
       SELECT v.id, v.folio, v.subtotal, v.descuentoaplicado, v.iva, v.total,
              v.metodopago, v.statusid, v.createdat, v.updatedat,
@@ -838,7 +845,6 @@ export class VentasService {
              fg.serie as fg_serie, fg.folio as fg_folio
       FROM ventas v
       ${globalJoin}
-      ${facturaJoin}
       LEFT JOIN cuenta_por_cobrar c ON c.venta_id = v.id
       LEFT JOIN clientes cl ON cl.id = v.clienteid
       LEFT JOIN users u ON u.id = v.usuarioid
@@ -903,15 +909,33 @@ export class VentasService {
       const facturaStatus = parseInt(String(filters!.facturaStatusId), 10);
       if (!Number.isNaN(facturaStatus)) {
         if (facturaStatus === 0) {
-          sql += ` AND f.id IS NULL AND fg.id IS NULL`;
-          countSql += ` AND f.id IS NULL AND fg.id IS NULL`;
+          sql += ` AND ${sinFacturaActiva} AND ${sinGlobalActiva}`;
+          countSql += ` AND ${sinFacturaActiva} AND ${sinGlobalActiva}`;
         } else if (facturaStatus === 4) {
-          sql += ` AND fg.id IS NOT NULL`;
-          countSql += ` AND fg.id IS NOT NULL`;
+          const globalActiva = `EXISTS (
+            SELECT 1 FROM factura_global_detalle d
+            JOIN factura_global g ON g.id = d.factura_global_id
+            WHERE d.venta_id = v.id AND d.activo = true
+              AND g.estado IN ('BORRADOR', 'TIMBRADA')
+          )`;
+          sql += ` AND ${globalActiva}`;
+          countSql += ` AND ${globalActiva}`;
+        } else if (facturaStatus === 3) {
+          const facturaCancelada = `EXISTS (
+            SELECT 1 FROM facturas f
+            WHERE f.ventaid = v.id AND f."statusId" = 3
+          )`;
+          sql += ` AND ${facturaCancelada} AND ${sinFacturaActiva} AND ${sinGlobalActiva}`;
+          countSql += ` AND ${facturaCancelada} AND ${sinFacturaActiva} AND ${sinGlobalActiva}`;
         } else {
-          sql += ` AND f."statusId" = $${p++}`;
-          countSql += ` AND f."statusId" = $${p - 1}`;
+          const facturaActiva = `EXISTS (
+            SELECT 1 FROM facturas f
+            WHERE f.ventaid = v.id AND f."statusId" = $${p}
+          )`;
+          sql += ` AND ${facturaActiva}`;
+          countSql += ` AND ${facturaActiva}`;
           params.push(facturaStatus);
+          p++;
         }
       }
     }

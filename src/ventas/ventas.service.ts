@@ -33,6 +33,7 @@ import { FormaPago } from '../common/enums/forma-pago.enum';
 import { ConfiguracionesService } from '../configuraciones/configuraciones.service';
 import { ConfiguracionService } from '../configuracion/configuracion.service';
 import { ClientesService } from '../clientes/clientes.service';
+import { EmpresaService } from '../empresa/empresa.service';
 import { MovimientoAlmacen } from '../movimientos-almacen/entities/movimiento-almacen.entity';
 import {
   CuentaPorCobrar,
@@ -87,6 +88,7 @@ export class VentasService {
     private configuracionesService: ConfiguracionesService,
     private configuracionService: ConfiguracionService,
     private clientesService: ClientesService,
+    private empresaService: EmpresaService,
     private cuentasCobrarService: CuentasCobrarService,
     private creditosService: CreditosService,
     private corteCajaService: CorteCajaService,
@@ -1195,7 +1197,7 @@ export class VentasService {
   > {
     const venta = await this.ventasRepository.findOne({
       where: { id },
-      relations: ['cliente', 'usuario'],
+      relations: ['cliente', 'cliente.domicilio', 'usuario'],
     });
 
     if (!venta) {
@@ -1625,6 +1627,7 @@ export class VentasService {
       await this.configuracionService.getConfiguracion('ticket-mensaje');
     const mensaje =
       ticketConfig?.valor?.mensaje || '¡Gracias por su preferencia!';
+    const empresa = await this.empresaService.getDatosEmpresa();
 
     const manager = this.ventasRepository.manager;
 
@@ -1747,6 +1750,18 @@ export class VentasService {
       },
       cliente: venta.cliente || null,
       vendedor: venta.usuario || null,
+      empresa: empresa
+        ? {
+            nombre: empresa.nombre || null,
+            rfc: empresa.rfc || null,
+            direccion: empresa.direccion || null,
+            cp: empresa.cp || null,
+            ciudad: empresa.ciudad || null,
+            estado: empresa.estado || null,
+            telefono: empresa.telefono || null,
+            email: empresa.email || null,
+          }
+        : null,
       items,
       pagos: venta.pagos,
       descuentos: venta.descuentos,

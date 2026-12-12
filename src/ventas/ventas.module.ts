@@ -16,6 +16,7 @@ import { MovimientosAlmacenModule } from '../movimientos-almacen/movimientos-alm
 import { ConfiguracionesModule } from '../configuraciones/configuraciones.module';
 import { ConfiguracionModule } from '../configuracion/configuracion.module';
 import { ClientesModule } from '../clientes/clientes.module';
+import { EmpresaModule } from '../empresa/empresa.module';
 import { CuentasCobrarModule } from '../cuentas-cobrar/cuentas-cobrar.module';
 import { CreditosModule } from '../creditos/creditos.module';
 import { CuentaPorCobrar } from '../cuentas-cobrar/entities/cuenta-cobrar.entity';
@@ -43,6 +44,7 @@ import { CancelAuthorizationThrottleService } from './services/cancel-authorizat
     ConfiguracionesModule,
     ConfiguracionModule,
     ClientesModule,
+    EmpresaModule,
     CuentasCobrarModule,
     CreditosModule,
     CorteCajaModule,

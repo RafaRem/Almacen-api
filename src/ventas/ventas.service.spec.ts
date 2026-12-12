@@ -15,6 +15,7 @@ import { MovimientosAlmacenService } from '../movimientos-almacen/movimientos-al
 import { ConfiguracionesService } from '../configuraciones/configuraciones.service';
 import { ConfiguracionService } from '../configuracion/configuracion.service';
 import { ClientesService } from '../clientes/clientes.service';
+import { EmpresaService } from '../empresa/empresa.service';
 import { CuentasCobrarService } from '../cuentas-cobrar/cuentas-cobrar.service';
 import { CorteCajaService } from '../corte-caja/corte-caja.service';
 import { CreditosService } from '../creditos/creditos.service';
@@ -131,6 +132,10 @@ const mockClientesService = {
   findOne: jest.fn(),
 };
 
+const mockEmpresaService = {
+  getDatosEmpresa: jest.fn().mockResolvedValue(null),
+};
+
 const mockLotesService = {
   findOne: jest.fn(),
 };
@@ -221,6 +226,7 @@ describe('VentasService', () => {
           useValue: mockConfiguracionService,
         },
         { provide: ClientesService, useValue: mockClientesService },
+        { provide: EmpresaService, useValue: mockEmpresaService },
         { provide: LotesService, useValue: mockLotesService },
         { provide: CuentasCobrarService, useValue: mockCuentasCobrarService },
         { provide: CreditosService, useValue: mockCreditosService },
@@ -258,6 +264,7 @@ describe('VentasService', () => {
     });
     mockPreciosLoteService.getPrecio.mockResolvedValue(61.2);
     mockPreciosLoteService.findByLotes.mockResolvedValue([]);
+    mockEmpresaService.getDatosEmpresa.mockResolvedValue(null);
     mockQueryBuilder.leftJoinAndSelect.mockReturnThis();
     mockQueryBuilder.orderBy.mockReturnThis();
     mockQueryBuilder.skip.mockReturnThis();

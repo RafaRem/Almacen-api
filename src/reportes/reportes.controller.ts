@@ -37,12 +37,14 @@ export class ReportesController {
     @Query('clienteNombre') clienteNombre: string,
     @Query('fechaFrom') fechaFrom: string,
     @Query('fechaTo') fechaTo: string,
+    @Query('productoNombre') productoNombre: string,
     @Request() req: any,
   ) {
     const data = await this.reportesService.getVentasPorCliente({
       clienteNombre,
       fechaFrom,
       fechaTo,
+      productoNombre,
       usuarioId: this.getUsuarioId(req),
     });
     return this.puedeVerUtilidad(req)

@@ -135,6 +135,65 @@ describe('ReportesService', () => {
       expect(nullCall).toBeUndefined();
     });
 
+    it('filtra las ventas por nombre de producto', async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([]);
+
+      await service.getVentasPorCliente({ productoNombre: 'Paracetamol' });
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'LOWER(producto.nombre) LIKE LOWER(:productoNombre)',
+        { productoNombre: '%Paracetamol%' },
+      );
+    });
+
+    it('expone total de línea a partir del subtotal', async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          cliente_nombre: 'Juan',
+          cliente_apellido_paterno: 'Pérez',
+          cliente_apellido_materno: '',
+          folio_venta: 10,
+          fecha_venta: '2026-12-01',
+          producto_nombre: 'Paracetamol',
+          tipo_presentacion: 'CAJA',
+          cantidad: '1',
+          cantidad_base: '12',
+          factor_unidades: '12',
+          precio_unitario: '50',
+          costo_unitario: '30',
+          descuento_linea: '0',
+          subtotal: '100',
+        },
+      ]);
+
+      const result = await service.getVentasPorCliente({});
+
+      expect(result[0].subtotal).toBe(100);
+      expect(result[0].total).toBe(100);
+      expect(result[0].tipoPresentacion).toBe('CAJA');
+      expect(result[0].cantidad).toBe(1);
+      expect(result[0].cantidadBase).toBe(12);
+    });
+
+    it('calcula cantidadBase con el factor cuando falta el snapshot', async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          producto_nombre: 'Paracetamol',
+          tipo_presentacion: 'CAJA',
+          cantidad: '2',
+          cantidad_base: null,
+          factor_unidades: '12',
+          precio_unitario: '50',
+          subtotal: '100',
+        },
+      ]);
+
+      const result = await service.getVentasPorCliente({});
+
+      expect(result[0].cantidad).toBe(2);
+      expect(result[0].cantidadBase).toBe(24);
+    });
+
     it('filtra las ventas por usuario', async () => {
       mockQueryBuilder.getRawMany.mockResolvedValue([]);
 

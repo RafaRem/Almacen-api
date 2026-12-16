@@ -33,6 +33,7 @@ describe('ReportesController utilidad', () => {
       '',
       '',
       '',
+      '',
       { user: { id: 'user-1', tipo: 'usuario' } },
     );
     expect(result[0]).not.toHaveProperty('utilidad');
@@ -45,9 +46,24 @@ describe('ReportesController utilidad', () => {
       '',
       '',
       '',
+      '',
       { user: { id: 'admin-1', tipo: 'admin' } },
     );
     expect(result[0].utilidad).toBe(100);
+  });
+
+  it('pasa el filtro de producto a ventas por cliente', async () => {
+    const { controller, service } = crearControlador();
+    await controller.getVentasPorCliente(
+      '',
+      '',
+      '',
+      'Paracetamol',
+      { user: { id: 'admin-1', tipo: 'admin' } },
+    );
+    expect(service.getVentasPorCliente).toHaveBeenCalledWith(
+      expect.objectContaining({ productoNombre: 'Paracetamol' }),
+    );
   });
 
   it('oculta utilidad del kardex a usuario no admin', async () => {

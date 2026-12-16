@@ -19,6 +19,7 @@ import { AlmacenTipo } from '../common/enums/almacen-tipo.enum';
 
 export interface VentasPorClienteFilters {
   clienteNombre?: string;
+  productoNombre?: string;
   fechaFrom?: string;
   fechaTo?: string;
   usuarioId?: string;
@@ -75,7 +76,7 @@ export class ReportesService {
       .leftJoin('detalle.lote', 'lote')
       .select([
         'detalle.cantidad AS cantidad',
-        'COALESCE(detalle.cantidad_base, detalle.cantidad) AS cantidad_base',
+        'COALESCE(detalle.cantidad_base, detalle.cantidad * COALESCE(detalle.factor_unidades, 1)) AS cantidad_base',
         'detalle.factor_unidades AS factor_unidades',
         'detalle.tipo_presentacion AS tipo_presentacion',
         'detalle.preciounitario AS precio_unitario',
@@ -114,6 +115,12 @@ export class ReportesService {
         );
       }
     }
+    if (filters?.productoNombre) {
+      queryBuilder.andWhere(
+        'LOWER(producto.nombre) LIKE LOWER(:productoNombre)',
+        { productoNombre: `%${filters.productoNombre.trim()}%` },
+      );
+    }
     if (filters?.fechaFrom) {
       queryBuilder.andWhere('DATE(venta.createdAt) >= :fechaFrom', {
         fechaFrom: filters.fechaFrom,
@@ -139,6 +146,11 @@ export class ReportesService {
       const nombreCliente =
         partes.length > 0 ? partes.join(' ').trim() : 'Cliente General';
       const cantidad = parseInt(r.cantidad, 10) || 0;
+      const factorUnidades = parseInt(r.factor_unidades, 10) || 1;
+      const cantidadBaseRaw = parseInt(r.cantidad_base, 10);
+      const cantidadBase = Number.isFinite(cantidadBaseRaw)
+        ? cantidadBaseRaw
+        : cantidad * factorUnidades;
       const precioUnitario = parseFloat(r.precio_unitario) || 0;
       const costoUnitario = parseFloat(r.costo_unitario) || 0;
       const descuentoLinea = parseFloat(r.descuento_linea) || 0;
@@ -151,10 +163,13 @@ export class ReportesService {
         folioVenta: r.folio_venta,
         fechaVenta: r.fecha_venta,
         producto: r.producto_nombre,
+        tipoPresentacion: r.tipo_presentacion || null,
         cantidad,
+        cantidadBase,
         precioVenta: precioUnitario,
         descuentoLinea,
         subtotal: parseFloat(r.subtotal) || 0,
+        total: parseFloat(r.subtotal) || 0,
         utilidadBruta: Number(utilidadBruta.toFixed(2)),
         utilidad: Number(utilidadLinea.toFixed(2)),
       };
